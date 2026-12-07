@@ -12,12 +12,23 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Evaluate T2VEC embeddings: mean rank of each query inside the database.
+
+The mean-rank math itself is a library call since wave-6 batch-B (fifth
+commit): ``trajdl.metrics.rank.mean_rank_t2vec`` registers this site's
+per-db_size metric block verbatim.  The script keeps the evaluation
+orchestration -- embedding loading, the sklearn L2 distance matrix (a
+distance utility, not metric semantics: C14 ruling), the db-size loop
+and the frozen stdout line that the golden extractor matches.
+"""
+
 import argparse
 import os
 from typing import Union
 
 import numpy as np
 from sklearn.metrics.pairwise import euclidean_distances
+from trajdl.metrics.rank import mean_rank_t2vec
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--folder", type=str, required=True)
@@ -48,22 +59,14 @@ for rate in rate_list:
     db_sizes = range(20000, 110000, 20000) if exp_prefix == "exp1" else [100000]
     for db_size in db_sizes:
         # shape is (num_query, num_db)，算距离
+        # 距离矩阵是编排面输入（sklearn L2 距离工具，非指标语义，按设计留在
+        # 脚本（编排面/指标语义分界）；rank 计数核自 wave-6 batch-B 第五提交起在库里
         dis = euclidean_distances(vec_in_query, vec_in_db[:db_size])
 
-        # (num_query, num_db), 看一下query在db里面的位置
-        query_in_db_loc = labels_in_query.reshape(-1, 1) == labels_in_db[
-            :db_size
-        ].reshape(1, -1)
-
-        # 这里要保证每个query一定在db里面都出现了
-        assert query_in_db_loc.any(axis=1).all()
-
-        # (num_query,), 看一下query在db里面测算的距离是多少
-        query_dis_in_db = dis[query_in_db_loc]
-
-        # (num_query,), 找当前的距离在db里面是第几小的，也就是看db里面有多少数字比当前dis小，以此得到rank
-        rank = (query_dis_in_db.reshape(-1, 1) > dis).sum(axis=1)
+        # 指标语义（标签配对、完备性 assert、严格大于计数、均值）全部走库
+        # （verbatim 注册，见 trajdl.metrics.rank.mean_rank_t2vec）
+        mean_rank = mean_rank_t2vec(dis, labels_in_query, labels_in_db[:db_size])
 
         print(
-            f"exp: {exp_prefix}, rate: {rate}, mean rank: {np.mean(rank)} with dbsize: {db_size}"
+            f"exp: {exp_prefix}, rate: {rate}, mean_rank: {mean_rank} with dbsize: {db_size}"
         )
