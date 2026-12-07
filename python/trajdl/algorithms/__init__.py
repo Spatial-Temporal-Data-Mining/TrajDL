@@ -12,15 +12,35 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# TODO(WIREUP): more algorithms land with their slices; the final reference
-# list is restored in the wire-up.
+from .blue import BLUEClassifier, BLUESelfSupervised
+from .ctle import CTLETrainingFramework
+from .deepmove import DeepMoveTrainingFramework
+from .gmvsae import GMVSAE
+from .loc_pred.stlstm import STLSTMModule
 from .t2vec import T2VEC
 from .tale import TaleTrainingFramework
 from .trajcl import TrajCL, TrajCLLightning
+from .transfertraj import TransferTraj, TransferTrajLightning
+from .trjsr import TrjSRLightning
+from .tuler import TULER
+from .unitraj import UnitrajLightning
+from .w2v import W2VTrainingFramework
 
 __all__ = [
+    "GMVSAE",
     "T2VEC",
+    "TULER",
+    "BLUEClassifier",
+    "BLUESelfSupervised",
+    "CTLETrainingFramework",
+    "DeepMoveTrainingFramework",
+    "STLSTMModule",
     "TaleTrainingFramework",
     "TrajCL",
     "TrajCLLightning",
+    "TransferTraj",
+    "TransferTrajLightning",
+    "TrjSRLightning",
+    "UnitrajLightning",
+    "W2VTrainingFramework",
 ]
