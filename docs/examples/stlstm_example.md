@@ -4,7 +4,7 @@ jupytext:
     extension: .md
     format_name: myst
     format_version: 0.13
-    jupytext_version: 1.16.4
+    jupytext_version: 1.16.6
 kernelspec:
   display_name: Python 3 (ipykernel)
   language: python
@@ -13,29 +13,29 @@ kernelspec:
 
 # STLSTM
 
-本节将会介绍使用`TrajDL`来复现`ST-LSTM`算法及在`Gowalla`数据集下的实验，主要包含如下内容：
+This section describes reproducing the `ST-LSTM` algorithm with `TrajDL` and running the experiments on the `Gowalla` dataset, covering:
 
-* `Gowalla`数据集的预处理
-* 基于`TrajDL`的`ST-LSTM`模型训练和推理
+* Preprocessing the `Gowalla` dataset
+* Training and inference of the `TrajDL`-based `ST-LSTM` model
 
 ```{note}
-`ST-LSTM`作者并未提供源码，`TrajDL`基于论文描述在Pytorch框架下进行了模型和实验的复现。在`TrajDL`中实现了`STLSTM`的完整实验流程，`HST-LSTM`会在后续版本中完成。
+The `ST-LSTM` authors did not provide the source code; `TrajDL` reproduced the model and the experiments from the paper's description on the Pytorch framework and implemented the complete `STLSTM` experiment pipeline.
 ```
 
 
-## Gowalla数据集预处理
+## Preprocessing the Gowalla dataset
 
-在[Open Source Dataset](../data/open_source_dataset.md)中我们已经介绍了`Gowalla`数据集是一种基于社交网络的签到(Check-in)数据集，原始数据集的每一条记录都是一个位置ID，同时还有该位置ID的经纬度坐标。在[Quick Start](../getting_started/quick_start.md)中我们已经介绍过如何使用`TrajDL`中的接口来加载`Gowalla`数据集并将其转换为`Trajectory`和`LocSeq`。这些数据预处理的操作在本章中不再赘述。
+In [Open Source Dataset](../data/open_source_dataset.md) we already introduced that the `Gowalla` dataset is a check-in dataset built on a social network: every record of the raw dataset is a location ID, together with the longitude/latitude coordinates of that location ID. In [Quick Start](../getting_started/quick_start.md) we already showed how to use the `TrajDL` interfaces to load the `Gowalla` dataset and convert it into `Trajectory` and `LocSeq`. Those data preprocessing operations are not repeated in this chapter.
 
-在ST-LSTM中，还要额外处理轨迹序列两个相邻位置之间的*时间间隔*（time intervals）和*距离间隔*（distance intervals）。下面将通过代码来介绍如何进行数据的预处理。
+ST-LSTM additionally processes the *time intervals* and *distance intervals* between two adjacent locations of a trajectory sequence. The code below shows how to perform the preprocessing.
 
-先加载`Gowalla`数据集，并且提取出其中的Check-in轨迹序列：
+First load the `Gowalla` dataset and extract the check-in trajectory sequences from it:
 
 ```{code-cell} ipython3
 from trajdl.datasets.open_source import GowallaDataset
 import polars as pl
 
-
+# Load the Gowalla dataset, group by user and day, and assign ids starting from 0 in time order within each group
 original_df = (
     GowallaDataset()
     .load(return_as="pl")
@@ -47,7 +47,7 @@ original_df = (
 original_df.head(7)
 ```
 
-计算每两个相邻位置之间的移动时间差：
+Compute the travel-time difference between every two adjacent locations:
 
 ```{code-cell} ipython3
 df_with_ts = original_df.with_columns(
@@ -62,12 +62,12 @@ df_with_ts = original_df.with_columns(
 df_with_ts.head(7)
 ```
 
-计算每两个相邻位置之间的移动距离差：
+Compute the travel-distance difference between every two adjacent locations:
 
 ```{code-cell} ipython3
 import math
 
-
+# Use polars' powerful parallel computation to compute the distance between two consecutive points
 df_with_dis = (
     df_with_ts.with_columns(
         lat1=pl.col("lat") * math.pi / 180, lng1=pl.col("lng") * math.pi / 180
@@ -91,12 +91,12 @@ df_with_dis = (
     )
 )
 
-# 删掉无用的中间列
+# Drop the unneeded intermediate columns
 df_processed = df_with_dis.drop("lat1", "lat2", "lng1", "lng2", "dlat", "dlng", "a", "tmp_id")
 df_processed.head(7)
 ```
 
-以“天”为单位来切分访问会话（Visit Session），仅保留序列长度大于3且小于等于10的序列：
+Visit Sessions are split by "day", keeping only sequences with length greater than 3 and less than or equal to 10:
 
 ```{code-cell} ipython3
 sessions = (
@@ -115,7 +115,7 @@ sessions = (
 sessions.head(5)
 ```
 
-因为在ST-LSTM中需要以Visit Session为单位来计算每个Visit Session的特征，所以此处先计算每个用户下的Visit Session的数量：
+We split the dataset with a train:validation:test ratio of 6:2:2: first compute how many sessions each user has in total, sort each user's sessions by their start time, and split the three subsets in time order.
 
 ```{code-cell} ipython3
 tmp_df = (
@@ -132,10 +132,8 @@ tmp_df = (
 tmp_df.head(5)
 ```
 
-切分训练集:验证集:测试集=6:2:2，以Visit Session为粒度进行划分
-
 ```{code-cell} ipython3
-# 划分训练集:验证集:测试集=6:2:2
+# Split train:validation:test = 6:2:2
 train_df = tmp_df.filter(pl.col("tmp_id") <= pl.col("num_sessions") * 0.6).select(
     "user_id", "loc_seq", "ts_delta", "dis_delta", "start_ts"
 )
@@ -150,75 +148,80 @@ test_df = tmp_df.filter(pl.col("tmp_id") > pl.col("num_sessions") * 0.8).select(
 )
 ```
 
-分别构建训练、验证和测试的`LocSeqDataset`:
+Build the training, validation, and test `LocSeqDataset`s respectively. Here we use the advanced method: `LocSeqDataset.init_from_table`; the constructed `ts_delta` and `dis_delta` features are added into the datasets with the `with_feature_table` method.
 
 ```{code-cell} ipython3
 from tqdm.notebook import tqdm
-from trajdl.datasets import LocSeq, LocSeqDataset
+from trajdl.datasets import LocSeqDataset
 
-def generate_loc_seqs(df):
-    return [
-        LocSeq(
-            seq=loc_seq,
-            entity_id=user_id,
-            ts_delta=ts_delta,
-            dis_delta=dis_delta,
-            start_ts=start_ts,
-        )
-        for user_id, loc_seq, ts_delta, dis_delta, start_ts in tqdm(
-            df.iter_rows(), total=df.height
-        )
-    ]
-
-train_ds, val_ds, test_ds = (
-    LocSeqDataset.init_from_loc_seqs(generate_loc_seqs(train_df)),
-    LocSeqDataset.init_from_loc_seqs(generate_loc_seqs(val_df)),
-    LocSeqDataset.init_from_loc_seqs(generate_loc_seqs(test_df)),
-)
+train_ds, val_ds, test_ds = [
+    LocSeqDataset
+    .init_from_table(
+        df.select(
+            pl.col("loc_seq").alias("seq"),
+            pl.col("user_id").alias("entity_id"),
+            "start_ts").to_arrow(),
+        coord_system=None)
+    .with_feature_table(
+        df.select("ts_delta", "dis_delta").to_arrow()
+    )
+    for df in [train_df, val_df, test_df]
+]
 ```
 
-构建LocSeqTokenizer并保存，此处在`Gowalla`数据集中每个Check-in的位置都有一个唯一的ID，所以无需使用`TrajDL`中的`GridSystem`来做`Trajectory`的离散化。
+Build and save the LocSeqTokenizer. Here, every check-in location in the `Gowalla` dataset already has a unique ID, so there is no need to use `TrajDL`'s `GridSystem` to discretize `Trajectory`s.
 
 ```{code-cell} ipython3
 from trajdl.tokenizers import LocSeqTokenizer
 
-train_locseqs = generate_loc_seqs(train_df)
-tokenizer = LocSeqTokenizer.build(loc_seqs=train_locseqs)
+train_locseqs = [seq for seq in train_ds.iter_as_seqs()]
+tokenizer = LocSeqTokenizer.fit(splits=[train_locseqs])
 ```
 
-计算时间间隔和距离间隔的上下界，并构建`Bucketizer`。给定一个数或者一组数，`Bucketizer`可以调用`get_bucket_index`或者`get_bucket_indices`函数来计算其对应的bucket，此处的bucket也就是论文中的`slot`切片。
+Compute the lower and upper bounds of the time intervals and the distance intervals, and build the `Bucketizer`s. Given one number or a set of numbers, the `Bucketizer` can call the `get_bucket_index` or `get_bucket_indices` function to compute the corresponding bucket — the bucket here is the `slot` slice of the paper.
 
 ```{code-cell} ipython3
-# 计算数据集的ts_delta的上下界
-tsd_stats = train_df.select(ts_delta=pl.col("ts_delta").explode()).select(
-    ts_delta_max=pl.col("ts_delta").max(), ts_delta_min=pl.col("ts_delta").min()
+# Compute the lower/upper bounds of ts_delta in the dataset
+tsd_stats = (
+    train_df
+    .select(ts_delta=pl.col("ts_delta").explode())
+    .select(ts_delta_max=pl.col("ts_delta").max(), ts_delta_min=pl.col("ts_delta").min())
 )
 
-# 计算数据集dist_delta的上下界
-disd_stats = train_df.select(dis_delta=pl.col("dis_delta").explode()).select(
-    dis_delta_max=pl.col("dis_delta").max(), dis_delta_min=pl.col("dis_delta").min()
+# Compute the lower/upper bounds of dist_delta in the dataset
+disd_stats = (
+    train_df
+    .select(dis_delta=pl.col("dis_delta").explode())
+    .select(dis_delta_max=pl.col("dis_delta").max(), dis_delta_min=pl.col("dis_delta").min())
 )
 
-ts_delta_lower, ts_delta_upper = math.floor(tsd_stats["ts_delta_min"][0]), math.ceil(
-    tsd_stats["ts_delta_max"][0]
+ts_delta_lower, ts_delta_upper = (
+    math.floor(tsd_stats["ts_delta_min"][0]),
+    math.ceil(tsd_stats["ts_delta_max"][0])
 )
-dis_delta_lower, dis_delta_upper = math.floor(
-    disd_stats["dis_delta_min"][0]
-), math.ceil(disd_stats["dis_delta_max"][0])
+
+dis_delta_lower, dis_delta_upper = (
+    math.floor(disd_stats["dis_delta_min"][0]),
+    math.ceil(disd_stats["dis_delta_max"][0])
+)
 
 print(ts_delta_lower, ts_delta_upper, dis_delta_lower, dis_delta_upper)
 ```
 
-构建`Bucketizer`：
+Build the `Bucketizer`s:
 
 ```{code-cell} ipython3
-from trajdl.tokenizers.slot import Bucketizer
+from trajdl.tokenizers.bucketizers import Bucketizer
 
 time_bucketizer = Bucketizer(
-    lower_bound=ts_delta_lower, upper_bound=ts_delta_upper, num_buckets=10
+    lower_bound=ts_delta_lower,
+    upper_bound=ts_delta_upper,
+    num_buckets=10,
 )
 loc_bucketizer = Bucketizer(
-    lower_bound=dis_delta_lower, upper_bound=dis_delta_upper, num_buckets=10
+    lower_bound=dis_delta_lower,
+    upper_bound=dis_delta_upper,
+    num_buckets=10,
 )
 ```
 
@@ -246,12 +249,12 @@ train_dataloader = data_module.train_dataloader()
 next(iter(train_dataloader))
 ```
 
-## ST-LSTM模型
+## ST-LSTM model
 
 ```{code-cell} ipython3
 from trajdl.algorithms.loc_pred.stlstm import STLSTMModule
 
-# 构建GM-VASE模型
+# Build the ST-LSTM model
 model = STLSTMModule(
     tokenizer=tokenizer,
     embedding_dim=128,
@@ -262,9 +265,9 @@ model = STLSTMModule(
 model
 ```
 
-## 训练
+## Training
 
-执行如下的代码即可开始模型的训练：
+Run the following code to start training the model:
 
 ```{code-cell} ipython3
 import lightning as L
@@ -273,9 +276,9 @@ trainer = L.Trainer(max_epochs=1, logger=False, enable_checkpointing=False)
 trainer.fit(model, data_module)
 ```
 
-## 推理
+## Inference
 
-在`STLSTMModule`中的`forward`函数即为推理函数，其输出即为预测的下一位置的概率，经过`argmax`操作之后即为概率最大的下一位置预测：
+In `STLSTMModule`, the `forward` function is the inference function: its output is the predicted probability of the next location, and after an `argmax` operation it becomes the next-location prediction with the largest probability:
 
 ```{code-cell} ipython3
 import torch
@@ -290,8 +293,11 @@ with torch.inference_mode():
 print(predictions[0].argmax(dim=-1))
 ```
 
-
 ```{tip}
-1. 本文介绍了ST-LSTM算法的数据集预处理、时空特征处理以及模型的训练&推理。
-2. 本文代码中大量使用`Polars`来处理数据，推荐读者在使用`TrajDL`时同样使用`Polars`工具进行数据处理。
+1. This section covered the ST-LSTM algorithm's dataset preprocessing, spatio-temporal feature processing, and model training & inference.
+2. The code in this section leans heavily on `Polars` for data processing; readers are encouraged to use `Polars` for data processing with `TrajDL` as well.
+```
+
+```{code-cell} ipython3
+
 ```

@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import itertools
+import logging
 from typing import Dict, Iterable, List, Tuple, Union
 
 import numpy as np
@@ -29,6 +30,8 @@ from .. import (
 )
 from ..common.enum import TokenEnum
 from .abstract import AbstractTrajTokenizer
+
+logger = logging.getLogger(__name__)
 
 
 class T2VECTokenizer(AbstractTrajTokenizer):
@@ -205,7 +208,7 @@ class T2VECTokenizer(AbstractTrajTokenizer):
         hot_locs = None
         hotcell_kdtree = None
         if with_kd_tree:
-            print("constructing KDTree.")
+            logger.info("constructing KDTree.")
             SPECIAL_TOKENS = TokenEnum.values()
             hot_locs = [loc for loc in vocab if loc not in SPECIAL_TOKENS]
             web_mercator_coords = [
@@ -376,7 +379,6 @@ class T2VECTokenizer(AbstractTrajTokenizer):
         Union[List[int], np.ndarray, torch.LongTensor]
             The final sequence of token IDs.
         """
-
         if isinstance(traj, (Trajectory, TrajectoryView)):
             inputs = traj
         else:

@@ -1,20 +1,11 @@
 model:
   class_path: trajdl.algorithms.loc_pred.stlstm.STLSTMModule
   init_args:
-    tokenizer:
-      class_path: trajdl.tokenizers.locseq.LocSeqTokenizer.load_pretrained
-      init_args:
-        path: output/gowalla/tokenizer.pkl
+    tokenizer: &tk output/gowalla/tokenizer.json
     embedding_dim: 128
     hidden_size: 256
-    ts_bucketizer:
-      class_path: trajdl.tokenizers.slot.Bucketizer.load
-      init_args:
-        path: output/gowalla/ts_bucketizer.pkl
-    loc_bucketizer:
-      class_path: trajdl.tokenizers.slot.Bucketizer.load
-      init_args:
-        path: output/gowalla/loc_bucketizer.pkl
+    ts_bucketizer: output/gowalla/ts_bucketizer.json
+    loc_bucketizer: output/gowalla/loc_bucketizer.json
     use_sampled_softmax: true
     num_neg_samples: 128
     loc_emb_layer:
@@ -23,33 +14,25 @@ model:
         tokenizer:
           class_path: trajdl.tokenizers.locseq.LocSeqTokenizer.load_pretrained
           init_args:
-            path: output/gowalla/tokenizer.pkl
+            path: output/gowalla/tokenizer.json
         model_path: output/gowalla/word2vec.model
+        # word2vec.model 由本仓 pretrain.sh(scripts/word2vec.py)自产，来源完整，故显式放行 gensim pickle 读取
+        allow_gensim_pickle: true
 
 data:
   class_path: trajdl.datasets.modules.stlstm.STLSTMDataModule
   init_args:
-    tokenizer:
-      class_path: trajdl.tokenizers.locseq.LocSeqTokenizer.load_pretrained
-      init_args:
-        path: output/gowalla/tokenizer.pkl
-    train_parquet_path: output/gowalla/train_ds.parquet
-    val_parquet_path: output/gowalla/val_ds.parquet
-    test_parquet_path: output/gowalla/test_ds.parquet
+    tokenizer: *tk
+    train_ds_path: output/gowalla/train_ds
+    val_ds_path: output/gowalla/val_ds
+    test_ds_path: output/gowalla/test_ds
     train_batch_size: 256
     val_batch_size: 256
     num_cpus: -1
     num_train_batches: 100
     num_val_batches: 1000
-    ts_bucketizer:
-      class_path: trajdl.tokenizers.slot.Bucketizer.load
-      init_args:
-        path: output/gowalla/ts_bucketizer.pkl
-    loc_bucketizer:
-      class_path: trajdl.tokenizers.slot.Bucketizer.load
-      init_args:
-        path: output/gowalla/loc_bucketizer.pkl
-
+    ts_bucketizer: output/gowalla/ts_bucketizer.json
+    loc_bucketizer: output/gowalla/loc_bucketizer.json
 seed_everything: 42
 
 optimizer:
@@ -63,8 +46,9 @@ trainer:
   max_epochs: 1000
   precision: 32-true
   gradient_clip_val: 0.1
-  plugins:
-    - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
+  # 不用 AsyncCheckpointIO：异步插件在 GPU 上 clone ckpt 张量，训练缓存
+  # ~15GB 时触发 CUDA OOM（9/28 s45 r3 实证，栈在 async_plugin._clone_tensor）；
+  # 同步保存数值语义等价
   callbacks:
     - class_path: lightning.pytorch.callbacks.EarlyStopping
       init_args:

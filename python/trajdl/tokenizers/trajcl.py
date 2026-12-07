@@ -106,9 +106,9 @@ class TrajCLTokenizer(AbstractTrajTokenizer):
         """
         super().__init__(vocab=vocab)
         self.web_grid = web_grid
-        # One-shot warning latch for OOV cells. Pickled tokenizers will reset
-        # this through ``__setstate__``-equivalent path (parent has none, so
-        # the attribute is restored verbatim from ``__dict__``).
+        # One-shot warning latch for OOV cells. It is transient persistence
+        # state: the JSON save/load rebuild goes through ``__init__``, so a
+        # loaded tokenizer starts with the latch unset.
         self._oov_warned: bool = False
 
     @classmethod
