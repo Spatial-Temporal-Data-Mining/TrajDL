@@ -1,0 +1,48 @@
+model:
+  class_path: trajdl.algorithms.deepmove.DeepMoveTrainingFramework
+  init_args:
+    tokenizer: &tk output/foursquare_nyc/tokenizer.json
+    # 作者 released res.txt（attn_avg_long_user）超参原值
+    model_mode: attn_avg_long_user
+    loc_emb_size: 100
+    tim_emb_size: 10
+    uid_emb_size: 30
+    hidden_size: 300
+    dropout_p: 0.2
+    learning_rate: 1e-3
+    lr_step: 5
+    lr_decay: 0.1
+    L2: 0.0
+    rnn_type: LSTM
+    attn_type: dot
+
+data:
+  class_path: trajdl.datasets.modules.deepmove.DeepMoveDataModule
+  init_args:
+    tokenizer: *tk
+    model_mode: attn_avg_long_user
+    # 作者协议：无独立 val，test 集同时作为 val（Style B 模型选择）
+    train_ds_path: output/foursquare_nyc/train_ds
+    test_ds_path: output/foursquare_nyc/test_ds
+    train_batch_size: 64
+    val_batch_size: 64
+    num_cpus: -1
+
+seed_everything: 42
+
+trainer:
+  default_root_dir: output/foursquare_nyc/train
+  max_epochs: 20
+  precision: 32-true
+  # 作者 clip=5.0；作者在 clip 后有 manual-SGD + Adam 双重更新的历史遗留，
+  # 本框架按意图语义取 gradient_clip_val + 单次 Adam step（见 README 差异声明）
+  gradient_clip_val: 5.0
+  enable_progress_bar: false
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        save_top_k: 1
+        monitor: val_acc1
+        mode: max
+        filename: model-{epoch:03d}-{val_acc1:.4f}
+    - class_path: trajdl.utils.EpochLogPrinter
