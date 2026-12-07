@@ -1,0 +1,18 @@
+# TALE city token 层：foursquare_tky 在 finetune 组（finetune / finetune_author）内随城市变化的路径
+# token（相对 scripts/benchmark/tale/）。组装与等价锁见 base.yaml。
+model:
+  init_args:
+    tokenizer: &tk output/foursquare_tky/tokenizer.pkl
+    forest_path: output/foursquare_tky/forest.npz
+    # pretrain 最优 ckpt 目录；train.sh 会在 pretrain 结束后用实际路径覆盖
+    pretrained_ckpt_folder: output/foursquare_tky/pretrain/lightning_logs/version_0/checkpoints
+    predictor:
+      init_args:
+        tokenizer: *tk
+data:
+  init_args:
+    tokenizer: *tk
+    # 作者 next-loc 协议：12h 会话内增长前缀样本，pre_len=1 预测下一条签到
+    train_ds_path: output/foursquare_tky/train_ds
+    val_ds_path: output/foursquare_tky/val_ds
+    test_ds_path: output/foursquare_tky/test_ds
