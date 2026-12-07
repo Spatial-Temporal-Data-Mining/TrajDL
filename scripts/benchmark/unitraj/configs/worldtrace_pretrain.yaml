@@ -1,0 +1,47 @@
+# UniTraj 预训练（WorldTrace 作者样例语料，作者协议：bs=1024 / Adam 1e-3 /
+# ReduceLROnPlateau(0.5, patience=2) / early stop patience 20 / n_epochs 1000）
+model:
+  class_path: trajdl.algorithms.unitraj.UnitrajLightning
+  init_args:
+    trajectory_length: 200
+    patch_size: 1
+    embedding_dim: 128
+    encoder_layers: 8
+    encoder_heads: 4
+    decoder_layers: 4
+    decoder_heads: 4
+    mask_ratio: 0.5
+    learning_rate: 1.0e-3
+    scheduler_factor: 0.5
+    scheduler_patience: 2
+
+data:
+  class_path: trajdl.datasets.modules.unitraj.UnitrajDataModule
+  init_args:
+    data_path: data/UniTraj/worldtrace_arrow
+    batch_size: 1024
+    num_workers: 8
+    # Coordinate statistics of the authors' UniTraj sample corpus (their
+    # released pair). They are corpus properties: re-measure them for any
+    # other corpus, and keep train/eval/eval-adapter on the same pair.
+    norm_mean: [5.3311563533497974e-05, -7.49477039789781e-05]
+    norm_std: [0.049923088401556015, 0.040688566863536835]
+
+seed_everything: 42
+
+trainer:
+  default_root_dir: output/worldtrace/pretrain
+  max_epochs: 1000
+  precision: 32-true
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: val_loss
+        patience: 20
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        monitor: val_loss
+        save_top_k: 1
+        save_last: true
+        filename: model-{epoch:03d}
+    - class_path: trajdl.utils.EpochLogPrinter
