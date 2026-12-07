@@ -20,4 +20,12 @@ from .conf import (
     GowallaDataset,
     PortoDataset,
 )
+from .conf_unite import (
+    UniteChengduDataset,
+    UniteChengduEmbeddingDataset,
+    UniteXianDataset,
+    UniteXianEmbeddingDataset,
+)
+from .conf_worldtrace import WorldTraceDataset
 from .hub import HubFile
+from .pek import PekDataset

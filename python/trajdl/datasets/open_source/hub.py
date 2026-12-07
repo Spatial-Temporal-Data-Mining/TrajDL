@@ -51,7 +51,9 @@ def resolve_source(source: Optional[str] = None) -> str:
 
     Priority: explicit argument > ``TRAJDL_DATASET_SOURCE`` env var > ``huggingface``.
     """
-    resolved = source if source is not None else os.environ.get(SOURCE_ENV_VAR, HUGGINGFACE)
+    resolved = (
+        source if source is not None else os.environ.get(SOURCE_ENV_VAR, HUGGINGFACE)
+    )
     if resolved not in VALID_SOURCES:
         raise ValueError(
             f"Invalid dataset source: {resolved!r}. Valid sources: {', '.join(VALID_SOURCES)}"
@@ -81,7 +83,7 @@ def _import_ms_download():
     return dataset_file_download
 
 
-def _link_into_place(local_path: str, target_path: str) -> None:
+def link_into_place(local_path: str, target_path: str) -> None:
     """Place the downloaded file at ``target_path`` by symlinking into it.
 
     The hub SDK cache lives under ``~/.cache/trajdl/hub`` and the dataset cache
@@ -122,7 +124,7 @@ def download_hub_file(hub_file: HubFile, source: str, target_path: str) -> str:
             f"Invalid dataset source: {source!r}. Valid sources: {', '.join(VALID_SOURCES)}"
         )
 
-    _link_into_place(local_path, target_path)
+    link_into_place(local_path, target_path)
     return target_path
 
 
@@ -134,7 +136,8 @@ def build_download_error_message(
     error: Optional[Exception] = None,
 ) -> str:
     """Build the standardized dataset download-failure message (source, repo,
-    file, expected vs actual sha256)."""
+    file, expected vs actual sha256).
+    """
     if actual_sha256 is not None:
         got = actual_sha256
     elif error is not None:

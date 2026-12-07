@@ -103,6 +103,11 @@ class T2VECDataModule(L.LightningDataModule):
         from ..arrow.ext.t2vec import T2VECPairDataset
         from ..sampler.t2vec import T2VECSampler
 
+        # Path-or-instance dispatch is legal at this boundary: the
+        # str-tokenizer lazy arm resolves a str as a serialized-tokenizer path
+        # resolved once at setup, so the module attribute is a tokenizer
+        # instance for the rest of the run; non-str values are taken to be
+        # instances already.
         if isinstance(self.tokenizer, str):
             self.tokenizer = load_tokenizer(self.tokenizer)
 

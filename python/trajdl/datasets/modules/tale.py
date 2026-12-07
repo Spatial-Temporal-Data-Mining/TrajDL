@@ -19,6 +19,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from ...algorithms.embeddings.tale import SliceHuffmanForest
 from ...common.samples import TALEPretrainSample
 from ..arrow.convert import flat_values_offsets
 from .abstract import BaseArrowDataset, BaseLocSeqDataModule
@@ -97,13 +98,24 @@ class TALEPairTable:
     ) -> "TALEPairTable":
         # Flatten (context, slot) pairs exactly like the baseline training
         # loop (one row per time slot of one center visit), converting to
-        # columnar chunks so the list-of-lists peak stays bounded.
+        # columnar chunks so the list-of-lists peak stays bounded. Rows are
+        # the flat+offsets forest outlet (C12): slot paths are read as numpy
+        # views of the lookup buffers, never as Python lists.
         parts: List[Tuple[np.ndarray, ...]] = []
         chunk: List[tuple] = []
         for row in path_pairs:
             context = row[0]
-            for pos_w, neg_w, pos_s, prop in zip(*row[1:]):
-                chunk.append((context, pos_w, neg_w, pos_s, prop))
+            pos_flat, pos_off, neg_flat, neg_off, slices, props = row[1:]
+            for k in range(int(slices.shape[0])):
+                chunk.append(
+                    (
+                        context,
+                        pos_flat[pos_off[k] : pos_off[k + 1]],
+                        neg_flat[neg_off[k] : neg_off[k + 1]],
+                        slices[k],
+                        props[k],
+                    )
+                )
             if len(chunk) >= cls._CHUNK_ROWS:
                 parts.append(
                     cls._rows_to_arrays(chunk, ctx_width, pos_width, neg_width)
@@ -157,25 +169,33 @@ class TaleDataModule(BaseLocSeqDataModule):
     Parameters
     ----------
     forest_path : str, optional
-        Path to the pickled ``SliceHuffmanForest`` built offline from the
-        training corpus with the same tokenizer as ``tokenizer``.
+        Path to the persisted ``SliceHuffmanForest`` built offline from the
+        training corpus with the same tokenizer as ``tokenizer`` (open npz
+        container written by ``SliceHuffmanForest.save()``).
     window_size : int, optional
     indi_context : bool, optional
         If True, each context token forms its own pair (individual context).
+    allow_legacy_pickle_forest : bool, optional
+        Explicit trust flag for reading a legacy pickled forest. Off by
+        default: unpickling a forest file executes arbitrary code from the
+        file, so pickle forests are refused with a descriptive error; set
+        True only for a forest from a trusted source (loads it with a
+        :class:`DeprecationWarning`).
     """
 
     forest_path: Optional[str] = None
     window_size: int = 2
     indi_context: bool = False
+    allow_legacy_pickle_forest: bool = False
 
     def __post_init__(self):
         super().__post_init__()
         self.forest = None
         if self.forest_path is not None:
-            import pickle
-
-            with open(self.forest_path, "rb") as f:
-                self.forest = pickle.load(f)
+            self.forest = SliceHuffmanForest.load(
+                self.forest_path,
+                allow_legacy_pickle_forest=self.allow_legacy_pickle_forest,
+            )
         self._ctx_width = 1 if self.indi_context else 2 * self.window_size
         self._pos_width, self._neg_width = self._path_widths()
         self.train_pairs: TALEPairTable = TALEPairTable(
@@ -217,15 +237,11 @@ class TaleDataModule(BaseLocSeqDataModule):
         )
 
     def _encode_columns(self, ds: BaseArrowDataset):
-        """Encode the whole column in one flattening pass (zero-copy flat+offsets read), replacing per-row ListScalar iteration."""
+        """Encode the whole column in one flattening pass (zero-copy flat+offsets read), returning per-row numpy views into the flat buffers (C12: no per-row Python lists)."""
         loc_flat, loc_offsets = self.tokenizer.encode_locseq_batch(ds.seq)
         ts_values, ts_offsets = flat_values_offsets(ds.ts_seq)
-        sentences = [
-            loc_flat[s:e].tolist() for s, e in zip(loc_offsets[:-1], loc_offsets[1:])
-        ]
-        timestamps = [
-            ts_values[s:e].tolist() for s, e in zip(ts_offsets[:-1], ts_offsets[1:])
-        ]
+        sentences = [loc_flat[s:e] for s, e in zip(loc_offsets[:-1], loc_offsets[1:])]
+        timestamps = [ts_values[s:e] for s, e in zip(ts_offsets[:-1], ts_offsets[1:])]
         return sentences, timestamps
 
     def setup(self, stage: str):

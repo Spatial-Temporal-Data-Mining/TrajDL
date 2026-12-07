@@ -17,8 +17,6 @@ from dataclasses import dataclass
 from typing import ClassVar, Union
 
 import lightning as L
-import pandas as pd
-import polars as pl
 import pyarrow as pa
 from torch.utils.data import DataLoader, Sampler
 
@@ -46,11 +44,11 @@ class BaseSeqDataModule(L.LightningDataModule, ABC):
     test_ds_path : str, optional
         Path to the test dataset directory containing core_table.parquet
         and optionally feature_table.parquet.
-    train_table : Union[pa.Table, pl.DataFrame, pd.DataFrame, BaseArrowDataset, None], optional
+    train_table : Union[pa.Table, BaseArrowDataset, None], optional
         DataFrame for training that will be transformed into a pyarrow.Table automatically.
-    val_table : Union[pa.Table, pl.DataFrame, pd.DataFrame, BaseArrowDataset, None], optional
+    val_table : Union[pa.Table, BaseArrowDataset, None], optional
         DataFrame for validation that will be transformed into a pyarrow.Table automatically.
-    test_table : Union[pa.Table, pl.DataFrame, pd.DataFrame, BaseArrowDataset, None], optional
+    test_table : Union[pa.Table, BaseArrowDataset, None], optional
         DataFrame for testing that will be transformed into a pyarrow.Table automatically.
     train_batch_size : int, optional
         Batch size for training.
@@ -76,15 +74,9 @@ class BaseSeqDataModule(L.LightningDataModule, ABC):
         "val_ds_path",
         "test_ds_path",
     )
-    train_table: Union[pa.Table, pl.DataFrame, pd.DataFrame, BaseArrowDataset, None] = (
-        None
-    )
-    val_table: Union[pa.Table, pl.DataFrame, pd.DataFrame, BaseArrowDataset, None] = (
-        None
-    )
-    test_table: Union[pa.Table, pl.DataFrame, pd.DataFrame, BaseArrowDataset, None] = (
-        None
-    )
+    train_table: Union[pa.Table, BaseArrowDataset, None] = None
+    val_table: Union[pa.Table, BaseArrowDataset, None] = None
+    test_table: Union[pa.Table, BaseArrowDataset, None] = None
     train_batch_size: int = 2
     val_batch_size: int = 2
     train_sampler: Union[Sampler, None] = None
@@ -122,15 +114,15 @@ class BaseSeqDataModule(L.LightningDataModule, ABC):
 
     @abstractmethod
     def init_from_table(
-        self, table: Union[pa.Table, pl.DataFrame, pd.DataFrame, BaseArrowDataset]
+        self, table: Union[pa.Table, BaseArrowDataset]
     ) -> BaseArrowDataset:
         """
-        Load a dataset from a pyarrow table or pandas/polars DataFrame.
+        Load a dataset from a pyarrow table or a BaseArrowDataset.
 
         Parameters
         ----------
-        table : Union[pa.Table, pl.DataFrame, pd.DataFrame]
-            The input table or DataFrame.
+        table : Union[pa.Table, BaseArrowDataset]
+            The input table, DataFrame, or dataset.
 
         Returns
         -------
@@ -181,6 +173,10 @@ class BaseSeqDataModule(L.LightningDataModule, ABC):
         stage : str
             Stage of operation (e.g. 'fit', 'test').
         """
+        # Path-or-instance dispatch is legal at this boundary (the
+        # str-tokenizer lazy arm of the fast-path registry):
+        # a str is a serialized-tokenizer path resolved once at setup, so the
+        # module attribute is a tokenizer instance for the rest of the run.
         if isinstance(self.tokenizer, str):
             self.tokenizer: AbstractTokenizer = AbstractTokenizer.load_pretrained(
                 self.tokenizer
@@ -328,15 +324,15 @@ class BaseLocSeqDataModule(BaseSeqDataModule):
         return LocSeqDataset.load(path)
 
     def init_from_table(
-        self, table: Union[pa.Table, pl.DataFrame, pd.DataFrame, BaseArrowDataset]
+        self, table: Union[pa.Table, BaseArrowDataset]
     ) -> LocSeqDataset:
         """
-        Load a location sequence dataset from a pyarrow table, a pandas/polars DataFrame or a BaseArrowDataset.
+        Load a location sequence dataset from a pyarrow table or a BaseArrowDataset.
 
         Parameters
         ----------
-        table : Union[pa.Table, pl.DataFrame, pd.DataFrame, BaseArrowDataset]
-            The input table or DataFrame.
+        table : Union[pa.Table, BaseArrowDataset]
+            The input table, DataFrame, or dataset.
 
         Returns
         -------
@@ -382,17 +378,17 @@ class BaseTrajectoryDataModule(BaseSeqDataModule):
 
     def init_from_table(
         self,
-        table: Union[pa.Table, pl.DataFrame, pd.DataFrame, BaseArrowDataset],
+        table: Union[pa.Table, BaseArrowDataset],
         *,
         coord_system: CoordinateSystem | None = None,
     ) -> TrajectoryDataset:
         """
-        Load a trajectory dataset from a pyarrow table, a pandas/polars DataFrame or a BaseArrowDataset.
+        Load a trajectory dataset from a pyarrow table or a BaseArrowDataset.
 
         Parameters
         ----------
-        table : Union[pa.Table, pl.DataFrame, pd.DataFrame, BaseArrowDataset]
-            The input table or DataFrame.
+        table : Union[pa.Table, BaseArrowDataset]
+            The input table, DataFrame, or dataset.
         coord_system : CoordinateSystem, keyword-only, required for raw tables
             Which coordinate system the coordinate values are expressed in.
             A raw table carries no coordinate-system information, so passing

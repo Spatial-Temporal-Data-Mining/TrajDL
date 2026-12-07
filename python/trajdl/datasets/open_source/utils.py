@@ -13,9 +13,12 @@
 # limitations under the License.
 
 import gzip
+import logging
 import os
 import shutil
 import zipfile
+
+logger = logging.getLogger(__name__)
 
 
 def decompress_gz(gz_path: str, output_path: str) -> None:
@@ -66,17 +69,17 @@ def remove_path(path):
 
     Notes
     -----
-    - If the specified path does not exist, a message indicating that will be printed.
+    - If the specified path does not exist, a message indicating that will be logged.
     - If the path is a directory, it will be removed recursively.
     """
     try:
         if os.path.isfile(path):
             os.remove(path)
-            print(f"File '{path}' has been removed.")
+            logger.info(f"File '{path}' has been removed.")
         elif os.path.isdir(path):
             shutil.rmtree(path)
-            print(f"Directory '{path}' has been removed.")
+            logger.info(f"Directory '{path}' has been removed.")
         else:
-            print(f"Path '{path}' does not exist.")
+            logger.info(f"Path '{path}' does not exist.")
     except Exception as e:
-        print(f"Error while deleting '{path}': {e}")
+        logger.warning(f"Error while deleting '{path}': {e}")
