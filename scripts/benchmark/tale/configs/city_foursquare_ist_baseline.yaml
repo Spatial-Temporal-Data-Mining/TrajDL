@@ -1,0 +1,20 @@
+# TALE city token 层：foursquare_ist 在 baseline 组（finetune_w2v_ns / finetune_w2v_hs / random）内随城市变化的路径
+# token（相对 scripts/benchmark/tale/）。组装与等价锁见 base.yaml。
+model:
+  init_args:
+    tokenizer: &tk output/foursquare_ist/tokenizer.pkl
+    forest_path: output/foursquare_ist/forest.npz
+    predictor:
+      init_args:
+        embedding_layer:
+          init_args:
+            tokenizer:
+              init_args:
+                path: output/foursquare_ist/tokenizer.pkl
+        tokenizer: *tk
+data:
+  init_args:
+    tokenizer: *tk
+    train_ds_path: output/foursquare_ist/train_ds
+    val_ds_path: output/foursquare_ist/val_ds
+    test_ds_path: output/foursquare_ist/test_ds

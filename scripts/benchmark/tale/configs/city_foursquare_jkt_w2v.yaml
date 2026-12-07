@@ -1,0 +1,9 @@
+# TALE city token 层：foursquare_jkt 在 w2v 组（w2v_ns_pretrain / w2v_hs_pretrain）内随城市变化的路径
+# token（相对 scripts/benchmark/tale/）。组装与等价锁见 base.yaml。
+model:
+  init_args:
+    tokenizer: &tk output/foursquare_jkt/tokenizer.pkl
+data:
+  init_args:
+    tokenizer: *tk
+    ds_path: output/foursquare_jkt/pretrain_train_ds

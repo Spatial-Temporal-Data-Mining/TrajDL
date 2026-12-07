@@ -1,0 +1,13 @@
+# TALE city token 层：foursquare_ist 在 pretrain 组（pretrain）内随城市变化的路径
+# token（相对 scripts/benchmark/tale/）。组装与等价锁见 base.yaml。
+model:
+  init_args:
+    tokenizer: &tk output/foursquare_ist/tokenizer.pkl
+    forest_path: output/foursquare_ist/forest.npz
+data:
+  init_args:
+    tokenizer: *tk
+    # 作者协议预训练语料：train/val 天内每用户一条完整序列（gen_full_sequence）
+    train_ds_path: output/foursquare_ist/pretrain_train_ds
+    val_ds_path: output/foursquare_ist/pretrain_val_ds
+    forest_path: output/foursquare_ist/forest.npz
