@@ -1,0 +1,48 @@
+# Ledger: this file is the single settings ledger — the former matrix-side
+# twin copy was retired with the unified matrix (owner ruling 2026-11-17).
+# TransferTraj pretrain on UniTE-xian（作者协议：30ep / lr 1e-3 / bs=5 /
+# best-train-loss checkpoint）；超参 = 源码 settings/xian.json 同款
+
+
+model:
+  class_path: trajdl.algorithms.transfertraj.TransferTrajLightning
+  init_args:
+    embed_size: 64
+    d_model: 128
+    rafee_layer: 2
+    poi_dist: 100.0
+    rn_dist: 100.0
+    poi_embed_path: output/xian/transfertraj/poi_embed.npy
+    poi_coors_path: output/xian/transfertraj/poi_coors.npy
+    road_embed_path: output/xian/transfertraj/road_embed.npy
+    road_coors_path: output/xian/transfertraj/road_coors.npy
+    learning_rate: 0.001
+
+data:
+  class_path: trajdl.datasets.modules.transfertraj.TransferTrajDataModule
+  init_args:
+    span_div_ratio: 0.2
+    span_mask_ratio: 0.4
+    feature_mask_prob: 0.2
+    utm_zone: 49
+    train_ds_path: output/xian/train/trajectory.parquet
+    val_ds_path: output/xian/valid/trajectory.parquet
+    train_batch_size: 5
+    val_batch_size: 5
+    num_cpus: 8
+
+seed_everything: 42
+
+trainer:
+  default_root_dir: output/xian/pretrain/
+  max_epochs: 30
+  precision: 32-true
+  plugins:
+    - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        save_top_k: 1
+        monitor: train_loss
+        mode: min
+        filename: transfertraj-{epoch:03d}-{train_loss:.6f}
