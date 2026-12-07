@@ -12,18 +12,32 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# TODO(WIREUP): more DataModules land with their algorithm slices; the final
-# reference list is restored in the wire-up.
 from .abstract import BaseTrajectoryDataModule
+from .ctle import CTLEDataModule
+from .gmvsae import GMVSAEDataModule
+from .loc_pred import NextLocPredDataModule
+from .stlstm import STLSTMDataModule
 from .t2vec import T2VECDataModule
 from .tale import TaleDataModule
 from .trajcl import TrajCLDataModule
 from .trajsimi import TrajSimiDataModule
+from .transfertraj import TransferTrajDataModule
+from .trjsr import TrjSRDataModule
+from .tuler import TULERDataModule
+from .unitraj import UnitrajDataModule
 
 __all__ = [
     "BaseTrajectoryDataModule",
+    "CTLEDataModule",
+    "GMVSAEDataModule",
+    "NextLocPredDataModule",
+    "STLSTMDataModule",
     "T2VECDataModule",
+    "TULERDataModule",
     "TaleDataModule",
     "TrajCLDataModule",
     "TrajSimiDataModule",
+    "TransferTrajDataModule",
+    "TrjSRDataModule",
+    "UnitrajDataModule",
 ]
