@@ -1,0 +1,80 @@
+# TULER GRU-2 variant on Gowalla.
+# Counterpart of the TULER authors' public reference implementation tuler/RNN_Gowalla/gowalla_gru_2.py.
+#
+# Baseline hyperparameters (verbatim from gowalla_gru_2.py):
+#   learning_rate = 0.00095   # NOTE: differs from gru_1 (0.00025)
+#   train_iters   = 30
+#   n_input       = 250
+#   n_hidden      = 300       # each of the 2 stacked layers has 300 units
+#   n_classes     = 201
+#   batch_size    = 1
+#   keep_prob     = 0.5       # NOTE: gru_2.py forgets to wrap cells with DropoutWrapper,
+#                             # so dropout is effectively disabled in the baseline.
+#                             # We keep dropout=0.5 here to match the paper's intent
+#                             # rather than reproduce the baseline bug.
+#   optimizer     = Adam
+#   RNN cell      = MultiRNNCell([GRUCell, GRUCell]), num_layers=2, no bidirection
+#
+# Usage:
+#   bash scripts/benchmark/tuler/run.sh -- \
+#       --config scripts/benchmark/tuler/configs/gowalla_gru2.yaml \
+#       --seed_everything 42
+
+model:
+  class_path: trajdl.algorithms.tuler.TULER
+  init_args:
+    tokenizer: &tk output/gowalla/tokenizer.pkl
+    num_users: 201
+    embedding_dim: 250
+    hidden_dim: 300
+    rnn_type: gru
+    num_layers: 2
+    dropout: 0.5
+    embedding_path: output/gowalla/word2vec.model
+    # word2vec.model 由本仓 pretrain.sh(scripts/word2vec.py)自产，来源完整，故显式放行 gensim pickle 读取
+    allow_gensim_pickle: true
+    freeze_embedding: True
+    bidirectional: False
+
+data:
+  class_path: trajdl.datasets.modules.tuler.TULERDataModule
+  init_args:
+    tokenizer: *tk
+    train_ds_path: output/gowalla/train_ds
+    val_ds_path: output/gowalla/test_ds
+    train_batch_size: 1
+    val_batch_size: 256
+    num_cpus: -1
+    user_map: output/gowalla/user_map.json
+
+seed_everything: 42
+
+optimizer:
+  class_path: torch.optim.Adam
+  init_args:
+    lr: 9.5e-4
+
+trainer:
+  default_root_dir: output/gowalla_gru2/
+  max_epochs: 30
+  precision: 32-true
+  gradient_clip_val: 0.1
+  # Lightning's TQDMProgressBar auto-disables in non-TTY (cloud batch-job logs),
+  # leaving no per-epoch feedback. We disable it explicitly and rely on
+  # EpochLogPrinter for plain-text per-epoch metrics.
+  enable_progress_bar: false
+  plugins:
+    - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: val_loss
+        mode: min
+        patience: 10
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        save_top_k: 3
+        monitor: val_loss
+        mode: min
+        filename: model-{epoch:03d}-{val_loss:.6f}
+    - class_path: trajdl.utils.EpochLogPrinter

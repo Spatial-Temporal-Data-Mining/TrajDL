@@ -1,0 +1,78 @@
+# TULER Bi-LSTM variant on Gowalla (a.k.a. "Bi-TULER" in the paper).
+# Counterpart of the TULER authors' public reference implementation tuler/RNN_Gowalla/gowalla_BiLSTM.py.
+#
+# Baseline hyperparameters (verbatim from gowalla_BiLSTM.py):
+#   learning_rate = 0.00005   # NOTE: 5x smaller than gru_1, 19x smaller than gru_2
+#   train_iters   = 80        # NOTE: 2.67x more epochs than the GRU variants
+#   n_input       = 250
+#   n_hidden      = 300       # forward and backward each have 300 units;
+#                             # readout uses concat → weight shape [2*n_hidden, n_classes]
+#   n_classes     = 201
+#   batch_size    = 1
+#   keep_prob     = 0.5       # both fw_lstm_cell and bw_lstm_cell wrapped with DropoutWrapper
+#   optimizer     = Adam
+#   RNN cell      = BasicLSTMCell + bidirectional_dynamic_rnn, num_layers=1
+#
+# Usage:
+#   bash scripts/benchmark/tuler/run.sh -- \
+#       --config scripts/benchmark/tuler/configs/gowalla_bilstm.yaml \
+#       --seed_everything 42
+
+model:
+  class_path: trajdl.algorithms.tuler.TULER
+  init_args:
+    tokenizer: &tk output/gowalla/tokenizer.pkl
+    num_users: 201
+    embedding_dim: 250
+    hidden_dim: 300
+    rnn_type: lstm
+    num_layers: 1
+    dropout: 0.5
+    embedding_path: output/gowalla/word2vec.model
+    # word2vec.model 由本仓 pretrain.sh(scripts/word2vec.py)自产，来源完整，故显式放行 gensim pickle 读取
+    allow_gensim_pickle: true
+    freeze_embedding: True
+    bidirectional: True
+
+data:
+  class_path: trajdl.datasets.modules.tuler.TULERDataModule
+  init_args:
+    tokenizer: *tk
+    train_ds_path: output/gowalla/train_ds
+    val_ds_path: output/gowalla/test_ds
+    train_batch_size: 1
+    val_batch_size: 256
+    num_cpus: -1
+    user_map: output/gowalla/user_map.json
+
+seed_everything: 42
+
+optimizer:
+  class_path: torch.optim.Adam
+  init_args:
+    lr: 5e-5
+
+trainer:
+  default_root_dir: output/gowalla_bilstm/
+  max_epochs: 80
+  precision: 32-true
+  gradient_clip_val: 0.1
+  # Lightning's TQDMProgressBar auto-disables in non-TTY (cloud batch-job logs),
+  # leaving no per-epoch feedback. We disable it explicitly and rely on
+  # EpochLogPrinter for plain-text per-epoch metrics.
+  enable_progress_bar: false
+  plugins:
+    - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: val_loss
+        mode: min
+        patience: 15
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        save_top_k: 3
+        monitor: val_loss
+        mode: min
+        filename: model-{epoch:03d}-{val_loss:.6f}
+    - class_path: trajdl.utils.EpochLogPrinter

@@ -1,10 +1,7 @@
 model:
   class_path: trajdl.algorithms.tuler.TULER
   init_args:
-    tokenizer:
-      class_path: trajdl.tokenizers.locseq.LocSeqTokenizer.load_pretrained
-      init_args:
-        path: output/gowalla/tokenizer.pkl
+    tokenizer: &tk output/gowalla/tokenizer.pkl
     num_users: 201
     embedding_dim: 250
     hidden_dim: 300
@@ -12,22 +9,21 @@ model:
     num_layers: 1
     dropout: 0.5
     embedding_path: output/gowalla/word2vec.model
+    # word2vec.model 由本仓 pretrain.sh(scripts/word2vec.py)自产，来源完整，故显式放行 gensim pickle 读取
+    allow_gensim_pickle: true
     freeze_embedding: True
     bidirectional: False
 
 data:
   class_path: trajdl.datasets.modules.tuler.TULERDataModule
   init_args:
-    tokenizer:
-      class_path: trajdl.tokenizers.locseq.LocSeqTokenizer.load_pretrained
-      init_args:
-        path: output/gowalla/tokenizer.pkl
-    train_parquet_path: output/gowalla/train_ds.parquet
-    val_parquet_path: output/gowalla/test_ds.parquet
+    tokenizer: *tk
+    train_ds_path: output/gowalla/train_ds
+    val_ds_path: output/gowalla/test_ds
     train_batch_size: 1
     val_batch_size: 256
     num_cpus: -1
-    user_map: output/gowalla/user_map.pkl
+    user_map: output/gowalla/user_map.json
 
 seed_everything: 42
 
@@ -41,6 +37,7 @@ trainer:
   max_epochs: 1000
   precision: 32-true
   gradient_clip_val: 0.1
+  enable_progress_bar: false
   plugins:
     - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
   callbacks:
@@ -55,3 +52,4 @@ trainer:
         monitor: val_loss
         mode: min
         filename: model-{epoch:03d}-{val_loss:.6f}
+    - class_path: trajdl.utils.EpochLogPrinter

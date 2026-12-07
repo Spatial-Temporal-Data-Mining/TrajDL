@@ -1,19 +1,29 @@
 model:
-  embedding_dim: 250
-  hidden_dim: 300
-  dropout: 0.5
-  tokenizer: output/tuler/brightkite/tokenizer.pkl
-  num_users: 100
-  embedding_path: output/tuler/brightkite/work2vec.model
+  class_path: trajdl.algorithms.tuler.TULER
+  init_args:
+    tokenizer: &tk output/brightkite/tokenizer.pkl
+    num_users: 100
+    embedding_dim: 250
+    hidden_dim: 300
+    rnn_type: gru
+    num_layers: 1
+    dropout: 0.5
+    embedding_path: output/brightkite/word2vec.model
+    # word2vec.model 由本仓 pretrain.sh(scripts/word2vec.py)自产，来源完整，故显式放行 gensim pickle 读取
+    allow_gensim_pickle: true
+    freeze_embedding: True
+    bidirectional: False
 
 data:
-  tokenizer: output/tuler/brightkite/tokenizer.pkl
-  user_map: output/tuler/brightkite/user_map.pkl
-  train_parquet_path: output/tuler/brightkite/train_ds.parquet
-  val_parquet_path: output/tuler/brightkite/test_ds.parquet
-  train_batch_size: 2
-  val_batch_size: 2
-  num_cpus: -1
+  class_path: trajdl.datasets.modules.tuler.TULERDataModule
+  init_args:
+    tokenizer: *tk
+    train_ds_path: output/brightkite/train_ds
+    val_ds_path: output/brightkite/test_ds
+    train_batch_size: 2
+    val_batch_size: 2
+    num_cpus: -1
+    user_map: output/brightkite/user_map.json
 
 seed_everything: 42
 
@@ -24,10 +34,11 @@ optimizer:
     weight_decay: 1e-5
 
 trainer:
-  default_root_dir: lightning_logs/tuler/brightkite
+  default_root_dir: output/brightkite/
   max_epochs: 1000
   precision: 32-true
   gradient_clip_val: 0.1
+  enable_progress_bar: false
   plugins:
     - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
   callbacks:
@@ -42,3 +53,4 @@ trainer:
         monitor: val_loss
         mode: min
         filename: model-{epoch:03d}-{val_loss:.6f}
+    - class_path: trajdl.utils.EpochLogPrinter

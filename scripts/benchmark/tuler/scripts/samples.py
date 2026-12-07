@@ -14,13 +14,14 @@
 
 import argparse
 import math
-import pickle
+import os
 from pathlib import Path
 from typing import Dict, List
 
 from tqdm import trange
-
-from trajdl.datasets import LocSeq, LocSeqDataset
+from trajdl import LocSeq
+from trajdl.datasets import LocSeqDataset
+from trajdl.datasets.modules.tuler import save_user_map
 from trajdl.tokenizers.locseq import LocSeqTokenizer
 
 
@@ -30,7 +31,7 @@ def build_tokenizer(path: str) -> LocSeqTokenizer:
             for line in f:
                 yield line.strip().split()[1:]
 
-    return LocSeqTokenizer.build(loc_seqs=list(loc_seq_iter()))
+    return LocSeqTokenizer.fit(splits=[list(loc_seq_iter())])
 
 
 def read_data(path: str):
@@ -43,15 +44,19 @@ def read_data(path: str):
         for line in f:
             sample = line.strip().split()
             user_id.append(sample[0])
-            loc_seqs.append(LocSeq(sample[1:], entity_id=sample[0]))
+            loc_seqs.append(LocSeq.from_list(sample[1:], entity_id=sample[0]))
             num_samples += 1
+            if num_samples % 10000 == 0:
+                print(f"num samples: {num_samples}")
         print(f"num samples: {num_samples}")
 
     # Test 98481
     training_sample_size = 20000
     loc_seqs = loc_seqs[:training_sample_size]
     user_id = user_id[:training_sample_size]
-    user_list = list(set(user_id))
+    # sorted: str 集合迭代序随进程 PYTHONHASHSEED 变化，list(set(...)) 会给出逐 run
+    # 随机的标签置换（2026-12-03 复现性约定：user_map 标签名任意，排序对分布零影响，纯复现性收益）
+    user_list = sorted(set(user_id))
 
     avg_len = sum(len(loc_seq) for loc_seq in loc_seqs) / len(loc_seqs)
     print(f"Average Length of loc seq: {avg_len}")
@@ -95,32 +100,40 @@ if __name__ == "__main__":
     parser.add_argument(
         "--dataset", type=str, choices=["gowalla", "brightkite"], required=True
     )
-    parser.add_argument("--data_path", type=Path, required=True, help="数据的路径")
+    parser.add_argument(
+        "--data_path", type=Path, required=True, help="path to the data"
+    )
     parser.add_argument("--output_folder", type=Path, default="output")
     args = parser.parse_args()
 
     output_folder = args.output_folder / args.dataset
-    print(output_folder)
+    print(f"output folder: {output_folder}")
 
     source_file = args.data_path
     tokenizer = build_tokenizer(source_file)
     tokenizer.save_pretrained(output_folder / "tokenizer.pkl")
 
     train_loc_seqs, test_loc_seqs, user_map = read_data(source_file)
-    with open(output_folder / "user_map.pkl", "wb") as f:
-        pickle.dump(user_map, f)
+    save_user_map(user_map, output_folder / "user_map.json")
     print(f"num users: {len(user_map)}")
 
+    # USE_SMALL_DATASET: 限制数据集规模用于本地快速测试
+    # tokenizer、full_ds 仍用完整数据
+    small_n_str = os.environ.get("USE_SMALL_DATASET")
+    if small_n_str is not None:
+        small_n = int(small_n_str)
+        train_loc_seqs = train_loc_seqs[:small_n]
+        test_loc_seqs = test_loc_seqs[:small_n]
+
     # save dataset
-    train_ds = LocSeqDataset.init_from_loc_seqs(train_loc_seqs)
-    train_ds.save(output_folder / "train_ds.parquet")
-    test_ds = LocSeqDataset.init_from_loc_seqs(test_loc_seqs)
-    test_ds.save(output_folder / "test_ds.parquet")
+    train_ds = LocSeqDataset.init_from_seqs(train_loc_seqs)
+    train_ds.save(output_folder / "train_ds")
+
+    test_ds = LocSeqDataset.init_from_seqs(test_loc_seqs)
+    test_ds.save(output_folder / "test_ds")
 
     all_loc_list: List[LocSeq] = []
     with open(source_file, "r") as f:
         for line in f:
-            all_loc_list.append(LocSeq(seq=line.split()[1:]))
-    LocSeqDataset.init_from_loc_seqs(all_loc_list).save(
-        output_folder / "full_ds.parquet"
-    )
+            all_loc_list.append(LocSeq.from_list(seq=line.split()[1:]))
+    LocSeqDataset.init_from_seqs(all_loc_list).save(output_folder / "full_ds")
