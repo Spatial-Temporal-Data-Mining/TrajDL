@@ -20,17 +20,22 @@ public Lightning APIs (``trainer.callback_metrics``, ``trainer.current_epoch``,
 ``L.Trainer(callbacks=[...])`` without modification.
 """
 
+import logging
+
 from lightning.pytorch.callbacks import Callback
+
+logger = logging.getLogger(__name__)
 
 
 class EpochLogPrinter(Callback):
-    """Print epoch-level metrics to stdout for headless environments.
+    """Emit epoch-level metrics through the ``trajdl`` logger for headless environments.
 
     Lightning's default ``TQDMProgressBar`` auto-disables itself in non-TTY
     contexts (e.g. cloud batch-job container logs, ``kubectl logs``, redirected stdout),
-    leaving the user without any per-epoch feedback. This callback prints a
-    single line at the end of each train and validation epoch summarizing
-    every logged metric, so training progress is visible in plain log files.
+    leaving the user without any per-epoch feedback. This callback emits a
+    single logger line at the end of each train and validation epoch summarizing
+    every logged metric; the ``trajdl`` logger's message-only stdout handler
+    makes it visible in plain log files.
 
     The printer reads from ``trainer.callback_metrics`` (the same dict that
     feeds Lightning's loggers and ``ModelCheckpoint``), so any metric that
@@ -77,8 +82,7 @@ class EpochLogPrinter(Callback):
         if not metrics:
             return
         formatted = " | ".join(f"{k}={v:.6f}" for k, v in sorted(metrics.items()))
-        print(
+        logger.info(
             f"[epoch {trainer.current_epoch} {tag}-end] "
-            f"step={trainer.global_step} {formatted}",
-            flush=True,
+            f"step={trainer.global_step} {formatted}"
         )

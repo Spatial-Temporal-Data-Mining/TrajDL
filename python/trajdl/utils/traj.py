@@ -29,7 +29,6 @@ def trajectory_downsampling(
     if return_as == ReturnASEnum.NP.value:
         return result_seq.to_numpy()
     elif return_as == ReturnASEnum.TRAJ.value:
-        result_seq.entity_id = traj.entity_id
         return result_seq
     else:
         raise ValueError("`return_as` should be {'np', 'traj'}")
@@ -43,7 +42,6 @@ def trajectory_distortion(
     if return_as == ReturnASEnum.NP.value:
         return result_seq.to_numpy()
     elif return_as == ReturnASEnum.TRAJ.value:
-        result_seq.entity_id = traj.entity_id
         return result_seq
     else:
         raise ValueError("`return_as` should be {'np', 'traj'}")

@@ -1,7 +1,16 @@
 # Copyright 2026 All authors of TrajDL
 #
-# Licensed under the Apache License, Version 2.0, with the same licensing as
-# the TrajDL project.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 """LightningCLI relative-path resolution (the path_params convention).
 
@@ -88,3 +97,31 @@ def resolve_declared_paths(cfg: Any, run_dir: Path) -> None:
             value = target.get(key)
             if isinstance(value, str):
                 target[key] = resolve_path(run_dir, value)
+
+
+def resolve_checkpoint_hparams(ckpt: dict, run_dir: Path, model_cls: type) -> dict:
+    """Resolve relative paths in a loaded checkpoint's hyper_parameters in memory (never writes to disk).
+
+    Only relative paths are resolved against run_dir. Absolute paths are left
+    unchanged — checkpoints written under the TrajDL RUN_DIR convention store
+    relative paths via path_params. Stale absolute paths from another machine
+    indicate a writer bug, not a resolution failure.
+    """
+    declared = class_path_params(model_cls)
+    hparams = ckpt.get("hyper_parameters", {})
+    for key in declared:
+        if key not in hparams:
+            continue
+        val = hparams[key]
+        if isinstance(val, str) and not Path(val).is_absolute():
+            hparams[key] = str(run_dir / val)
+        elif isinstance(val, dict):
+            hparams[key] = {
+                k: (
+                    str(run_dir / v)
+                    if isinstance(v, str) and not Path(v).is_absolute()
+                    else v
+                )
+                for k, v in val.items()
+            }
+    return ckpt
