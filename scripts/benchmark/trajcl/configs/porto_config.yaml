@@ -1,0 +1,59 @@
+# TrajCL training config for Porto dataset
+
+model:
+  class_path: trajdl.algorithms.trajcl.TrajCLLightning
+  init_args:
+    embedding_dim: 256
+    hidden_dim: 2048
+    num_heads: 4
+    num_layers: 2
+    attn_dropout: 0.1
+    pos_dropout: 0.1
+    proj_dim: 128
+    queue_size: 2048
+    temperature: 0.05
+    tokenizer: &tk output/porto/tokenizer.json
+    cell_embeddings_path: output/porto/cell_embeddings.pt
+    freeze_embedding: true  # Original TrajCL uses detached tensor, embeddings are not trainable
+    spatial_hidden: 32
+    spatial_layers: 3  # Default 3 layers, matching original TrajCL
+    optimizer_type: adam
+    learning_rate: 0.001
+    weight_decay: 0.0001
+
+data:
+  class_path: trajdl.datasets.modules.trajcl.TrajCLDataModule
+  init_args:
+    tokenizer: *tk
+    train_ds_path: output/porto/train_trajs
+    train_batch_size: 128
+    val_batch_size: 128
+    aug_types:
+      - mask
+      - subset
+    aug_kwargs:
+      subset_ratio: 0.7
+      mask_ratio: 0.3
+      min_length: 2
+    num_cpus: -1
+
+seed_everything: 42
+
+trainer:
+  default_root_dir: output/porto
+  max_epochs: 20
+  precision: 32-true
+  plugins:
+    - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: train_loss
+        mode: min
+        patience: 5
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        save_top_k: 1
+        monitor: train_loss
+        mode: min
+        filename: trajcl-{epoch:03d}-{train_loss:.6f}
