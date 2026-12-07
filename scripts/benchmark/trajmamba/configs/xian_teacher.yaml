@@ -1,0 +1,58 @@
+# TrajMamba stage 1 (TrajClip teacher pretrain), Xi'an.
+# Values from configs/xian.json (model + traj_clip + pretrain.lr_1/num_epoch_1).
+# Paths are relative: main.py resolves path_params against the injected run_dir;
+# run.sh injects the absolute --data.init_args.data_dir.
+# devices: 1 — single-device step counting (global_step) underpins the MEC
+# horizon semantics (invariant I6); multi-GPU DDP would shard it silently.
+
+seed_everything: 42
+
+model:
+  class_path: trajdl.algorithms.trajmamba.TrajClipPretrainFramework
+  init_args:
+    meta_path: meta.json
+    road_embed_path: road_embed.npy
+    poi_embed_path: poi_embed.npy
+    poi_coors_path: poi_coors.npy
+    road_neighbors_path: road_neighbors.npz
+    # road_neighbors.npz 由本仓 preprocessing 从 hub road_info + train 语料确定性
+    # 再生（普通 int64/float64 数组，读取焊死 allow_pickle=False）；作者
+    # road_meta npz 不再接受，无需信任位
+    embed_size: 64
+    d_model: 256
+    n_layer: 5
+    d_state: 32
+    headdim: 64
+    d_inner: 256
+    add_bcdt_item: true
+    road_weight: 1
+    poi_weight: 1
+    pois_dist_thres: 300
+    poi_max_neighbors: 10
+    road_transW_lambda: 1.0
+    poi_distW_lambda: 0.5
+    learning_rate: 0.001
+
+data:
+  class_path: trajdl.datasets.modules.trajmamba.TrajMambaDataModule
+  init_args:
+    data_dir: data/xian
+    mode: pretrain
+    batch_size: 16
+    num_workers: 2
+
+trainer:
+  default_root_dir: output/xian/teacher
+  max_epochs: 5
+  devices: 1
+  precision: 32-true
+  enable_progress_bar: false
+  accumulate_grad_batches: 1
+  plugins:
+    - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        save_last: true
+        save_top_k: 0
+    - class_path: trajdl.utils.EpochLogPrinter

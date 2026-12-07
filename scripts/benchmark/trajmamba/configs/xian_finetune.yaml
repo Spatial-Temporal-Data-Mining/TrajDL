@@ -1,0 +1,64 @@
+# TrajMamba stage 3 (destination finetune), Xi'an.
+# Values from configs/xian.json (model + pred_head + finetune).
+# pred_output_size = 3392 is Xi'an's num_road (NOT Chengdu's 4315);
+# EarlyStopping min_delta=0 counts ties as non-improvement; strict=true
+# crashes if val_acc1 is ever missing.
+# devices: 1 — val metric lists are per-rank (no sync_dist).
+
+seed_everything: 42
+
+model:
+  class_path: trajdl.algorithms.trajmamba.TrajMambaFinetuneFramework
+  init_args:
+    meta_path: meta.json
+    embed_size: 64
+    d_model: 256
+    n_layer: 5
+    d_state: 32
+    headdim: 64
+    d_inner: 256
+    add_bcdt_item: true
+    pretrained_ckpt_path: output/xian/student/last.ckpt
+    pred_input_size: 256
+    pred_hidden_size: 256
+    pred_output_size: 3392
+    pred_dropout: 0.3
+    pred_type: classification
+    ft_encoder: true
+    learning_rate: 0.001
+    weight_decay: 0.0
+
+data:
+  class_path: trajdl.datasets.modules.trajmamba.TrajMambaDataModule
+  init_args:
+    data_dir: data/xian
+    mode: finetune
+    batch_size: 16
+    val_batch_size: 16
+    num_workers: 2
+    pred_len: 5
+    pred_cols: [road]
+
+trainer:
+  default_root_dir: output/xian/finetune
+  max_epochs: 20
+  devices: 1
+  precision: 32-true
+  enable_progress_bar: false
+  accumulate_grad_batches: 1
+  plugins:
+    - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: val_acc1
+        mode: max
+        patience: 5
+        strict: true
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        monitor: val_acc1
+        mode: max
+        save_top_k: 1
+        filename: model-{epoch:03d}-{val_acc1:.6f}
+    - class_path: trajdl.utils.EpochLogPrinter

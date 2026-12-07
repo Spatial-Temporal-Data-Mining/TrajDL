@@ -1,0 +1,55 @@
+# TrajMamba stage 2 (MEC distillation of the Trajectory_Mamba student), Chengdu.
+# Values from configs/chengdu.json (model + pretrain.lr_2/num_epoch_2/MEC_*).
+# num_iter: 0 is a placeholder; run.sh injects ceil(num_trips / batch_size).
+# devices: 1 — single-device step counting required for the MEC horizon:
+# global_step == num_iter*epoch + batch_i (invariant I6); DDP would shard the
+# loader and advance global_step per-rank, silently corrupting the schedule.
+
+seed_everything: 42
+
+model:
+  class_path: trajdl.algorithms.trajmamba.TrajMambaDistillFramework
+  init_args:
+    meta_path: meta.json
+    embed_size: 64
+    d_model: 256
+    n_layer: 5
+    d_state: 32
+    headdim: 64
+    d_inner: 256
+    add_bcdt_item: true
+    teacher_ckpt_path: output/chengdu/teacher/last.ckpt
+    mec_weight: 0.5
+    mec_hidden_size: 256
+    mec_n: 5
+    mec_warmup_epoch: 5
+    mec_eps: 512
+    num_epoch: 5
+    batch_size: 16
+    num_iter: 0
+    learning_rate: 0.0001
+
+data:
+  class_path: trajdl.datasets.modules.trajmamba.TrajMambaDataModule
+  init_args:
+    data_dir: data/chengdu
+    mode: distill
+    batch_size: 16
+    num_workers: 2
+    teacher_embeds_path: output/chengdu/teacher_embeds.pt
+
+trainer:
+  default_root_dir: output/chengdu/student
+  max_epochs: 5
+  devices: 1
+  precision: 32-true
+  enable_progress_bar: false
+  accumulate_grad_batches: 1
+  plugins:
+    - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        save_last: true
+        save_top_k: 0
+    - class_path: trajdl.utils.EpochLogPrinter
