@@ -1,0 +1,37 @@
+# CTLE 微调 stage：ERPP predictor，ctle_detach=false，全参数联合训练 Adam
+# lr 1e-4，val_acc1 早停恢复最优。default_root_dir 由 ctle_cell_args 以 CLI
+# 传入（train）。
+model:
+  init_args:
+    mode: train
+    ctle_detach: false
+    predictor:
+      class_path: trajdl.algorithms.loc_pred.erpp.ErppNextLocPredictor
+      init_args:
+        embedding_dim: 128
+        lstm_hidden_size: 512
+        fc_hidden_size: 512
+        num_layers: 2
+        dropout: 0.1
+data:
+  class_path: trajdl.datasets.modules.loc_pred.NextLocPredDataModule
+  init_args:
+    pre_len: 3
+    train_batch_size: 64
+    val_batch_size: 64
+    num_cpus: -1
+trainer:
+  max_epochs: 50
+  callbacks:
+  - class_path: lightning.pytorch.callbacks.EarlyStopping
+    init_args:
+      monitor: val_acc1
+      mode: max
+      patience: 10
+  - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+    init_args:
+      save_top_k: 3
+      monitor: val_acc1
+      mode: max
+      filename: model-{epoch:03d}-{val_acc1:.6f}
+  - class_path: trajdl.utils.EpochLogPrinter

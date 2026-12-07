@@ -1,0 +1,27 @@
+# CTLE 预训练 stage（mlm+mh 双目标；城市协议见 city_${DATASET}_pretrain.yaml）。
+# default_root_dir 由 ctle_cell_args 以 CLI 传入（pretrain）。
+model:
+  init_args:
+    mode: pretrain
+data:
+  class_path: trajdl.datasets.modules.ctle.CTLEDataModule
+  init_args:
+    train_batch_size: 64
+    val_batch_size: 64
+    num_cpus: -1
+    mask_prob: 0.2
+trainer:
+  max_epochs: 200
+  callbacks:
+  - class_path: lightning.pytorch.callbacks.EarlyStopping
+    init_args:
+      monitor: val_loss
+      mode: min
+      patience: 20
+  - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+    init_args:
+      save_top_k: 3
+      monitor: val_loss
+      mode: min
+      filename: model-{epoch:03d}-{val_loss:.6f}
+  - class_path: trajdl.utils.EpochLogPrinter
