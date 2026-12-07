@@ -1,0 +1,55 @@
+# BLUE 下游分类（Porto call_type 3 类，作者协议：Adam 1e-4 / cosine warmup 10ep /
+# 30ep / eval loss 早停 patience 7 / 最优 epoch 测试）
+model:
+  class_path: trajdl.algorithms.blue.BLUEClassifier
+  init_args:
+    # run.sh 以 pretrain 的 last.ckpt 覆盖
+    pretrained_ckpt_path: null
+    probe_linear: false
+    d_model: 128
+    n_heads: 4
+    d_ff: 512
+    dropout: 0.1
+    n_layers_s5: 2
+    n_layers_s3: 4
+    n_layers_s2: 2
+    cls: true
+    n_classes: 3
+    learning_rate: 1.0e-4
+    n_epochs: 30
+    warmup_epoch: 10
+    warmup_lr_init: 1.0e-6
+    lr_min: 1.0e-6
+
+data:
+  class_path: trajdl.datasets.modules.blue.BlueDataModule
+  init_args:
+    data_dir: data/porto
+    mbr:
+      min_lon: -8.69
+      min_lat: 41.13
+      max_lon: -8.55
+      max_lat: 41.19
+    batch_size: 256
+    num_workers: 8
+    with_label: true
+
+seed_everything: 42
+
+trainer:
+  default_root_dir: output/porto/classification
+  max_epochs: 30
+  precision: 32-true
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: val_loss
+        mode: min
+        patience: 7
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        save_top_k: 1
+        monitor: val_loss
+        mode: min
+        filename: best-{epoch:03d}-{val_loss:.6f}
+    - class_path: trajdl.utils.EpochLogPrinter
