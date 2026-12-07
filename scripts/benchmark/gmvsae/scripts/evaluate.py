@@ -20,23 +20,14 @@ from pathlib import Path
 import lightning as L
 import numpy as np
 import torch
-from sklearn.metrics import auc, precision_recall_curve
 from tqdm import tqdm
 from tqdm.contrib import tenumerate
-
 from trajdl.algorithms.gmvsae import GMVSAE
 from trajdl.common.enum import Mode
 from trajdl.datasets import LocSeqDataset
 from trajdl.datasets.modules.gmvsae import GMVSAEDataModule
+from trajdl.metrics.detection import auc_score
 from trajdl.utils import find_best_checkpoint
-
-
-def auc_score(y_true, y_score):
-    # shape of precision and recall is (N - 1,)
-    # 这里用1减去，说明0是正常序列，1是异常序列，precision_recall_curve默认的pos_label是1
-    precision, recall, _ = precision_recall_curve(1 - y_true, 1 - y_score)
-    # float
-    return auc(recall, precision)
 
 
 def eval(
@@ -45,11 +36,11 @@ def eval(
     folder: str,
     test_dataset_path: str,
     outlier_idx_path: str,
-    tokenizer_path: str = "tokenizer.pkl",
+    tokenizer_path: str = "tokenizer.json",
 ):
     module = GMVSAEDataModule(
         tokenizer=os.path.join(folder, tokenizer_path),
-        test_parquet_path=os.path.join(folder, test_dataset_path),
+        test_ds_path=os.path.join(folder, test_dataset_path),
         val_batch_size=128,
         num_cpus=-1,
     )
@@ -63,9 +54,7 @@ def eval(
 
     # 异常样本的idx
     train_outlier_idx = np.load(os.path.join(folder, outlier_idx_path))
-    ds: LocSeqDataset = LocSeqDataset.init_from_parquet(
-        os.path.join(folder, test_dataset_path)
-    )
+    ds: LocSeqDataset = LocSeqDataset.load(os.path.join(folder, test_dataset_path))
 
     y_true = np.ones(shape=(len(ds)))
     for idx in train_outlier_idx:
@@ -87,10 +76,22 @@ def eval(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--data_folder", type=Path, default=Path("output") / "porto", help="数据集目录"
+        "--data_folder",
+        type=Path,
+        default=Path("output") / "porto",
+        help="dataset directory",
     )
     parser.add_argument(
-        "--ckpt_folder", type=Path, required=True, help="train阶段的checkpoint folder"
+        "--ckpt_folder",
+        type=Path,
+        required=True,
+        help="checkpoint folder of the train stage",
+    )
+    parser.add_argument(
+        "--run_dir",
+        type=Path,
+        default=None,
+        help="Base directory for resolving relative paths in checkpoint hparams",
     )
     args = parser.parse_args()
 
@@ -99,6 +100,18 @@ if __name__ == "__main__":
         args.ckpt_folder, is_maximizing=False
     )
     print(f"loading checkpoint from {ckpt_path}")
+
+    # 如果指定了 run_dir，将 checkpoint hparams 中的相对路径解析为绝对路径
+    if args.run_dir is not None:
+        import torch as _torch
+
+        ckpt = _torch.load(ckpt_path, map_location="cpu", weights_only=False)
+        hp = ckpt.get("hyper_parameters", {})
+        if "tokenizer" in hp and isinstance(hp["tokenizer"], str):
+            p = Path(hp["tokenizer"])
+            if not p.is_absolute():
+                hp["tokenizer"] = str(args.run_dir / p)
+        _torch.save(ckpt, ckpt_path)
 
     model = GMVSAE.load_from_checkpoint(
         ckpt_path, map_location=torch.device("cpu")
@@ -109,7 +122,7 @@ if __name__ == "__main__":
 
     outlier_idx_path = "train_outlier_idx.npy"
     for test_dataset_path in [
-        "train_outliers_perturb.parquet",
+        "train_outliers_perturb",
     ]:
         gmvsae_auc = eval(trainer, model, folder, test_dataset_path, outlier_idx_path)
-        print(f"{test_dataset_path.split('.')[0]} auc score: {gmvsae_auc}")
+        print(f"{test_dataset_path.split('.')[0]} auc: {gmvsae_auc}")

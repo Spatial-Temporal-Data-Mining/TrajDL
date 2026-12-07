@@ -1,27 +1,32 @@
 data:
-  tokenizer:
-    class_path: trajdl.tokenizers.locseq.LocSeqTokenizer.load_pretrained
-    init_args:
-      path: output/porto/tokenizer.pkl
-  train_parquet_path: output/porto/train_ds.parquet
-  val_parquet_path: output/porto/val_ds.parquet
-  train_batch_size: 16
-  val_batch_size: 16
+  tokenizer: output/porto/tokenizer.json
+  train_ds_path: output/porto/train_ds
+  val_ds_path: output/porto/val_ds
+  # BS=256 对齐作者 5-seed 基线（STAGE=all BS=256 EPOCHS=10）
+  train_batch_size: 256
+  val_batch_size: 256
   num_cpus: -1
-  num_train_batches: 1000
-  num_val_batches: 1000
+  # null = 批次数自动推导 len(ds) // batch_size（作者 range(N // BS) 语义）
+  num_train_batches: null
+  num_val_batches: null
 
 seed_everything: 42
 
 optimizer:
   class_path: torch.optim.Adam
   init_args:
+    # 被 per-stage config 覆盖：pretrain 1e-3 / train 1e-4（作者两段式）
     lr: 5e-4
 
 trainer:
-  max_epochs: 1000
+  # Author protocol (old_version/GMVSAE.py pretrain() / train()): stop at the first
+  # epoch whose val loss is >= the previous accepted one — `val_loss >= all_val_loss[-1]`
+  # breaks immediately, and only improving values are appended, so the comparison
+  # baseline equals the best-so-far. Lightning equivalent: mode=min with patience=0
+  # (patience=1 would tolerate one non-improving epoch — strictly more lenient than
+  # the author and the cause of the never-early-stopped historical runs).
+  max_epochs: 10
   precision: 32-true
-  gradient_clip_val: 0.1
   plugins:
     - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
   callbacks:
@@ -29,7 +34,7 @@ trainer:
       init_args:
         monitor: val_loss
         mode: min
-        patience: 10
+        patience: 0
     - class_path: lightning.pytorch.callbacks.ModelCheckpoint
       init_args:
         save_top_k: 5

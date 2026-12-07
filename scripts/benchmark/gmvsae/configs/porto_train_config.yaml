@@ -1,10 +1,14 @@
 model:
   embedding_dim: 32
   hidden_size: 256
-  mem_num: 10
-  tokenizer: output/porto/tokenizer.pkl
+  mem_num: 5
+  tokenizer: output/porto/tokenizer.json
   mode: train
   init_mu_c_pretrained_path: output/porto/pretrained_init_mu_c.npy
 
 trainer:
   default_root_dir: output/porto/train
+# 作者协议：train lr 1e-4
+optimizer:
+  init_args:
+    lr: 1e-4

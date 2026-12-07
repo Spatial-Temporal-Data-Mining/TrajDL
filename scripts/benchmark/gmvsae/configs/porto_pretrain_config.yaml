@@ -1,9 +1,13 @@
 model:
   embedding_dim: 32
   hidden_size: 256
-  mem_num: 10
-  tokenizer: output/porto/tokenizer.pkl
+  mem_num: 5
+  tokenizer: output/porto/tokenizer.json
   mode: pretrain
 
 trainer:
   default_root_dir: output/porto/pretrain
+# 作者协议：pretrain lr 1e-3
+optimizer:
+  init_args:
+    lr: 1e-3
