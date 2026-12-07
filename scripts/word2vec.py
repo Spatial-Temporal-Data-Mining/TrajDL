@@ -18,7 +18,6 @@ from typing import List
 
 from gensim.models import Word2Vec
 from tqdm import tqdm
-
 from trajdl.datasets.arrow import LocSeqDataset
 from trajdl.utils import get_num_cpus
 
@@ -29,7 +28,7 @@ logging.basicConfig(
 
 
 def load_sentences(ds_path: str) -> List[List[str]]:
-    ds = LocSeqDataset.init_from_parquet(ds_path)
+    ds = LocSeqDataset.load(ds_path)
     return [seq.as_py() for seq in tqdm(ds.seq, desc="loading dataset")]
 
 
@@ -37,6 +36,8 @@ def train_word2vec(
     sentences,
     args,
 ):
+    # 负值 = 显式选择全核并行，即显式接受 gensim Hogwild 线程交织带来的
+    # 逐 run 逐位变异（见 --workers help）；默认与 tuler 资产面都走 workers=1
     workers = get_num_cpus() if args.workers < 0 else args.workers
 
     # 训练Word2Vec模型
@@ -56,6 +57,7 @@ def train_word2vec(
         negative=args.negative,
         ns_exponent=args.ns_exponent,
         cbow_mean=args.cbow_mean,
+        shrink_windows=bool(args.shrink_windows),
         epochs=args.epochs,
         null_word=args.null_word,
         compute_loss=True,
@@ -107,13 +109,28 @@ def main():
         help="Subsample all words with frequency greater than this.",
     )
     parser.add_argument(
-        "--seed", type=int, default=1, help="Random seed for initializing weights"
+        "--seed",
+        type=int,
+        default=42,
+        help=(
+            "Random seed for initializing weights. The base embeddings produced by this "
+            "script belong to the asset layer (ASSET_SEED is always 42 "
+            "and does not follow the training SEED)"
+        ),
     )
     parser.add_argument(
         "--workers",
         type=int,
-        default=3,
-        help="Use these many worker threads to train the model",
+        default=1,
+        help=(
+            "Worker threads for training. Default 1: gensim's list-corpus "
+            "training updates shared weights lock-free across workers "
+            "(Hogwild), so workers > 1 makes the trained vectors "
+            "run-varying and bit-irreproducible even with a fixed seed "
+            "(gensim docs require workers=1 for full reproducibility). "
+            "Set > 1, or -1 for all CPUs, to opt into parallel-but-"
+            "non-reproducible training."
+        ),
     )
     parser.add_argument(
         "--min_alpha",
@@ -146,6 +163,14 @@ def main():
         choices=[0, 1],
         default=1,
         help="If 1, use mean of context word vectors for CBOW; default is 1",
+    )
+    parser.add_argument(
+        "--shrink_windows",
+        type=int,
+        choices=[0, 1],
+        default=1,
+        help="gensim 4.x dynamic window (1) or fixed window (0). "
+        "The authors' NS/HS protocol uses a fixed window; pass 0 when aligning with it",
     )
     parser.add_argument(
         "--epochs",
