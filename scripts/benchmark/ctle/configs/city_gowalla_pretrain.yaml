@@ -1,0 +1,10 @@
+# CTLE city token 层：gowalla 在 pretrain stage 随城市变化的路径 token（相对
+# scripts/benchmark/ctle/）。城市协议：探索协议，走法 C。组装与等价锁见 base.yaml。
+model:
+  init_args:
+    tokenizer: &tk output/gowalla/tokenizer.json
+data:
+  init_args:
+    tokenizer: *tk
+    train_ds_path: output/gowalla/pretrain_train_ds
+    val_ds_path: output/gowalla/pretrain_val_ds

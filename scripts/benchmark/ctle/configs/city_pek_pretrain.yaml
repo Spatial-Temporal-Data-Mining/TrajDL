@@ -1,0 +1,10 @@
+# CTLE city token 层：pek 在 pretrain stage 随城市变化的路径 token（相对
+# scripts/benchmark/ctle/）。城市协议：作者协议：200 epochs，Adam lr 1e-4，mlm+mh 双目标。组装与等价锁见 base.yaml。
+model:
+  init_args:
+    tokenizer: &tk output/pek/tokenizer.json
+data:
+  init_args:
+    tokenizer: *tk
+    train_ds_path: output/pek/pretrain_train_ds
+    val_ds_path: output/pek/pretrain_val_ds
