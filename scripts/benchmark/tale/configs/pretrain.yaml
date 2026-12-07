@@ -1,0 +1,38 @@
+# TALE 预训练 stage（作者 run.py 协议，行内注释逐键对齐）。city token 见
+# city_${DATASET}_pretrain.yaml；default_root_dir 由 tale_cell_args 以 CLI 传入。
+model:
+  class_path: trajdl.algorithms.tale.TaleTrainingFramework
+  init_args:
+    # 对齐作者 run.py：embed_size=128, window_size=2, tale_slice=240, tale_influ=0
+    embedding_dim: 128
+    mode: pretrain
+    optimizer_type: adam
+    learning_rate: 1e-3
+data:
+  class_path: trajdl.datasets.modules.tale.TaleDataModule
+  init_args:
+    window_size: 2
+    indi_context: false
+    # 对齐作者 run.py：batch_size=64
+    train_batch_size: 64
+    val_batch_size: 64
+    num_cpus: -1
+trainer:
+  # 对齐作者协议：10 epochs + EarlyStopping(patience=3)
+  max_epochs: 10
+  precision: 32-true
+  plugins:
+  - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
+  callbacks:
+  - class_path: lightning.pytorch.callbacks.EarlyStopping
+    init_args:
+      monitor: val_loss
+      mode: min
+      patience: 3
+  - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+    init_args:
+      save_top_k: 3
+      monitor: val_loss
+      mode: min
+      filename: model-{epoch:03d}-{val_loss:.6f}
+  - class_path: trajdl.utils.EpochLogPrinter

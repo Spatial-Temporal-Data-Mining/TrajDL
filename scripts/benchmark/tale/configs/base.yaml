@@ -1,0 +1,12 @@
+# TALE 家族配置 base 层：32 个 cell（4 城市 × 8 变体）逐 key 归一化差分得
+# 到的家族常量键（对所有城市与变体不变，seed_everything: 42 即在此）。
+# 组装协议（config_layers.sh 的 cell_args，后层覆盖前层；jsonargparse 的
+# subclass spec 约束 class_path 先于后续层的 init_args，故 city 在 variant 后）：
+#   base.yaml + <variant/stage>.yaml + city_${DATASET}_<组>.yaml
+#   + shell CLI 双轴参数 + 用户命令行参数。
+# 组合结果由 golden 等价锁逐 cell 校验与改造前整抄配置完全一致：
+# py_tests/benchmark/test_tale_ctle_overlay_equivalence.py
+# （golden 底册：py_tests/benchmark/fixtures/p3_config_golden/）。
+seed_everything: 42
+trainer:
+  enable_progress_bar: false

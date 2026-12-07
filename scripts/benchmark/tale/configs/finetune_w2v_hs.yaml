@@ -1,0 +1,55 @@
+# TALE 基线：gensim word2vec（hs）预训练嵌入 + 作者协议下游（城市由
+# DATASET 决定）。预训练由 run.sh EMBED_IMPL=hs 调 scripts/word2vec.py 产出
+# output/${DATASET}/word2vec_hs.model（sg=1、window=2、10 epoch、lr 1e-3、
+# min_count=1、sample=0、workers=1，vector_size=128）。下游协议与
+# finetune_author.yaml 完全一致：GRU hidden 256 + freeze 嵌入 + Adam lr 1e-3 +
+# val acc@1 早停 patience 5（freeze_embedding 会冻结 predictor 内嵌的
+# Word2VecEmbedding，见 TaleTrainingFramework.__init__）。嵌入路径由
+# tale_cell_args 以 CLI 传入。评估：eval.sh --predictor gru --is_maximizing。
+model:
+  class_path: trajdl.algorithms.tale.TaleTrainingFramework
+  init_args:
+    embedding_dim: 128
+    mode: train
+    freeze_embedding: true
+    predictor:
+      class_path: trajdl.algorithms.loc_pred.gru.GruLocPredictor
+      init_args:
+        embedding_layer:
+          class_path: trajdl.algorithms.embeddings.base.Word2VecEmbedding
+          init_args:
+            # word2vec_hs.model 由本仓 w2v 底座 cell 自产（W2V_TRAINER=trajdl 走
+            # w2v_hs_pretrain 导出，=gensim 走 scripts/word2vec.py），来源完整，故显式放行 gensim pickle 读取
+            allow_gensim_pickle: true
+            tokenizer:
+              class_path: trajdl.tokenizers.locseq.LocSeqTokenizer.load_pretrained
+        embedding_dim: 128
+        hidden_size: 256
+        dropout: 0.1
+    optimizer_type: adam
+    learning_rate: 1e-3
+data:
+  class_path: trajdl.datasets.modules.loc_pred.NextLocPredDataModule
+  init_args:
+    pre_len: 1
+    train_batch_size: 64
+    val_batch_size: 64
+    num_cpus: -1
+trainer:
+  max_epochs: 1000
+  precision: 32-true
+  plugins:
+  - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
+  callbacks:
+  - class_path: lightning.pytorch.callbacks.EarlyStopping
+    init_args:
+      monitor: val_acc1
+      mode: max
+      patience: 5
+  - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+    init_args:
+      save_top_k: 1
+      monitor: val_acc1
+      mode: max
+      filename: model-{epoch:03d}-{val_acc1:.6f}
+  - class_path: trajdl.utils.EpochLogPrinter

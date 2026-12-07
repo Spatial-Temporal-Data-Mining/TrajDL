@@ -1,0 +1,51 @@
+# TALE L3 验收的 random baseline：不加载任何预训练权重，predictor 直接挂
+# 随机初始化的 SimpleEmbedding，与 finetune.yaml 使用完全相同的下游协议
+# （数据 / 优化器 / early stopping）。评估：eval.sh --pre_len 1
+# --predictor_embedding simple。
+model:
+  class_path: trajdl.algorithms.tale.TaleTrainingFramework
+  init_args:
+    embedding_dim: 128
+    mode: train
+    predictor:
+      class_path: trajdl.algorithms.loc_pred.erpp.ErppNextLocPredictor
+      init_args:
+        embedding_layer:
+          class_path: trajdl.algorithms.embeddings.base.SimpleEmbedding
+          init_args:
+            tokenizer:
+              class_path: trajdl.tokenizers.locseq.LocSeqTokenizer.load_pretrained
+            embedding_dim: 128
+        embedding_dim: 128
+        lstm_hidden_size: 512
+        fc_hidden_size: 512
+        num_layers: 2
+        dropout: 0.1
+    optimizer_type: adam
+    learning_rate: 1e-4
+data:
+  class_path: trajdl.datasets.modules.loc_pred.NextLocPredDataModule
+  init_args:
+    pre_len: 1
+    train_batch_size: 64
+    val_batch_size: 64
+    num_cpus: -1
+trainer:
+  max_epochs: 1000
+  precision: 32-true
+  gradient_clip_val: 0.1
+  plugins:
+  - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
+  callbacks:
+  - class_path: lightning.pytorch.callbacks.EarlyStopping
+    init_args:
+      monitor: val_loss
+      mode: min
+      patience: 10
+  - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+    init_args:
+      save_top_k: 3
+      monitor: val_loss
+      mode: min
+      filename: model-{epoch:03d}-{val_loss:.6f}
+  - class_path: trajdl.utils.EpochLogPrinter

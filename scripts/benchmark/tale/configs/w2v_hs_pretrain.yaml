@@ -1,0 +1,27 @@
+# TALE 基线预训练（TrajDL 原生 hs，城市由 DATASET 决定）：逐行移植作者
+# w2v.py 的 NS/HS + SparseAdam 常量 lr（对齐作者协议；gensim 的 SGD+线性衰减
+# 实测差 0.7x）。训练结束由 W2VTrainingFramework.on_train_end 将最终 epoch 的
+# u_embeddings 导出为 KeyedVectors 文件（output/${DATASET}/word2vec_hs.model，
+# 路径由 tale_cell_args 以 CLI 传入），下游经 Word2VecEmbedding 加载（与
+# gensim 产物同一加载路径）。run.sh: EMBED_IMPL=hs W2V_TRAINER=trajdl
+model:
+  class_path: trajdl.algorithms.w2v.W2VTrainingFramework
+  init_args:
+    method: hs
+    embedding_dim: 128
+    window_size: 2
+    num_neg: 5
+    sample: 0.001
+    learning_rate: 0.001
+data:
+  class_path: trajdl.datasets.modules.w2v.W2VDataModule
+  init_args:
+    method: hs
+    window_size: 2
+    num_neg: 5
+    sample: 0.001
+    train_batch_size: 64
+    num_cpus: -1
+trainer:
+  max_epochs: 10
+  logger: false

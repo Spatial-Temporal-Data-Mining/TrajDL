@@ -1,0 +1,46 @@
+# TALE 下游微调 stage（mode=train，TrajDL 原生嵌入）。city token 见
+# city_${DATASET}_finetune.yaml；default_root_dir 由 tale_cell_args 以 CLI 传入。
+model:
+  class_path: trajdl.algorithms.tale.TaleTrainingFramework
+  init_args:
+    embedding_dim: 128
+    mode: train
+    # 下游 TrajDL ERPP 协议：hidden = 4 * embed_size = 512,
+    # num_layers=2, lr 1e-4。作者源码 next_loc 用的是 LSTM hidden 256 / lr 1e-3，
+    # 数字对齐时需注意这一协议差异（见 scripts/benchmark/tale/README.md）。
+    predictor:
+      class_path: trajdl.algorithms.loc_pred.erpp.ErppNextLocPredictor
+      init_args:
+        embedding_dim: 128
+        lstm_hidden_size: 512
+        fc_hidden_size: 512
+        num_layers: 2
+        dropout: 0.1
+    optimizer_type: adam
+    learning_rate: 1e-4
+data:
+  class_path: trajdl.datasets.modules.loc_pred.NextLocPredDataModule
+  init_args:
+    pre_len: 1
+    train_batch_size: 64
+    val_batch_size: 64
+    num_cpus: -1
+trainer:
+  max_epochs: 1000
+  precision: 32-true
+  gradient_clip_val: 0.1
+  plugins:
+  - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
+  callbacks:
+  - class_path: lightning.pytorch.callbacks.EarlyStopping
+    init_args:
+      monitor: val_loss
+      mode: min
+      patience: 10
+  - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+    init_args:
+      save_top_k: 3
+      monitor: val_loss
+      mode: min
+      filename: model-{epoch:03d}-{val_loss:.6f}
+  - class_path: trajdl.utils.EpochLogPrinter

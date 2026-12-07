@@ -1,0 +1,49 @@
+# TALE 作者协议下游微调 stage（复现作者 run.py finetune 默认，lr 与
+# early-stopping 逐键对齐，行内注释标注）。city token 见
+# city_${DATASET}_finetune.yaml；default_root_dir 由 tale_cell_args 以 CLI 传入
+# （train_author）。
+model:
+  class_path: trajdl.algorithms.tale.TaleTrainingFramework
+  init_args:
+    embedding_dim: 128
+    mode: train
+    # 作者协议复现（作者公开参考实现 TALE run.py + next_loc.py）：
+    # - 预测头 = 单层 GRU hidden 256 + Tanh 线性头，无时间特征（GruLocPredictor）
+    # - 预训练 embedding 下游冻结（作者 StaticEmbed requires_grad=False），
+    #   仅训练 GRU 头；ERPP 协议（*_finetune.yaml）则是联合微调，两套并存
+    # - Adam lr 1e-3（作者 task_lr 默认值），无 gradient clipping
+    # - 早停/选 ckpt 用 val acc@1（作者以 accuracy_score 早停 patience 5）
+    freeze_embedding: true
+    predictor:
+      class_path: trajdl.algorithms.loc_pred.gru.GruLocPredictor
+      init_args:
+        embedding_dim: 128
+        hidden_size: 256
+        dropout: 0.1
+    optimizer_type: adam
+    learning_rate: 1e-3
+data:
+  class_path: trajdl.datasets.modules.loc_pred.NextLocPredDataModule
+  init_args:
+    pre_len: 1
+    train_batch_size: 64
+    val_batch_size: 64
+    num_cpus: -1
+trainer:
+  max_epochs: 1000
+  precision: 32-true
+  plugins:
+  - class_path: lightning.pytorch.plugins.io.AsyncCheckpointIO
+  callbacks:
+  - class_path: lightning.pytorch.callbacks.EarlyStopping
+    init_args:
+      monitor: val_acc1
+      mode: max
+      patience: 5
+  - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+    init_args:
+      save_top_k: 1
+      monitor: val_acc1
+      mode: max
+      filename: model-{epoch:03d}-{val_acc1:.6f}
+  - class_path: trajdl.utils.EpochLogPrinter
