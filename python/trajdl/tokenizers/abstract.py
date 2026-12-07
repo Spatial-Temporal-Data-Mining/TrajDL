@@ -13,11 +13,10 @@
 # limitations under the License.
 
 import os
-import pickle
 from abc import ABC, abstractmethod
 from collections import Counter
 from pathlib import Path
-from typing import Dict, Iterable, List, Union
+from typing import Dict, Iterable, List, Tuple, Union
 
 import numpy as np
 import pyarrow as pa
@@ -25,6 +24,7 @@ import torch
 
 from .. import LocSeq, Trajectory, TrajectoryView
 from ..common.enum import TokenEnum
+from .serialization import dumps_tokenizer, loads_tokenizer
 
 
 class AbstractTokenizer(ABC):
@@ -66,6 +66,9 @@ class AbstractTokenizer(ABC):
         1. The minimum index is 0.
         2. All indices are unique.
         3. All required special tokens (BOS, EOS, UNK, PAD, MASK) are present.
+        4. The special tokens sit at the tail of the vocabulary: the highest
+           special-token index is the last vocabulary index; the
+           ``check_vocab`` check below enforces exactly that.
 
         Parameters
         ----------
@@ -87,13 +90,18 @@ class AbstractTokenizer(ABC):
         for token in TokenEnum:
             if token.value not in vocab:
                 raise ValueError(f"Token '{token}' should exist in vocab.")
-        for special_token in TokenEnum.values():
-            if special_token not in vocab:
-                raise ValueError(f"special token {special_token} not in vocab")
+        max_special_idx = max(vocab[token.value] for token in TokenEnum)
+        if max_special_idx != len(vocab) - 1:
+            raise ValueError(
+                "Special tokens should be placed at the tail of vocab, "
+                f"got max special token index {max_special_idx} in a vocab "
+                f"of size {len(vocab)}."
+            )
 
     def _init_special_token(self):
         """Initializes special token attributes (_bos, _eos, etc.) by looking
-        up their string representations in the vocabulary."""
+        up their string representations in the vocabulary.
+        """
         self._bos = self.token_to_id(TokenEnum.BOS_TOKEN.value)
         self._eos = self.token_to_id(TokenEnum.EOS_TOKEN.value)
         self._unk = self.token_to_id(TokenEnum.UNK_TOKEN.value)
@@ -141,7 +149,14 @@ class AbstractTokenizer(ABC):
         return self.id2token[idx]
 
     def save_pretrained(self, path: str | Path) -> None:
-        """Saves the tokenizer instance to a file using pickle.
+        """Saves the tokenizer instance to a file as a JSON document.
+
+        The file uses the open ``trajdl_tokenizer`` JSON format defined by
+        :mod:`trajdl.tokenizers.serialization`: no pickle, so loading an
+        untrusted tokenizer file cannot execute code.  Only the explicit
+        persisted-state contract of the tokenizer class is written; derived
+        indexes and caches (``id2token``, special-token ids, KD-trees,
+        nearest-hot caches) are rebuilt on load.
 
         Parameters
         ----------
@@ -151,17 +166,31 @@ class AbstractTokenizer(ABC):
         folder = os.path.split(path)[0]
         os.makedirs(folder, exist_ok=True)
 
-        with open(path, "wb") as f:
-            pickle.dump(self, f)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(dumps_tokenizer(self))
 
     @staticmethod
-    def load_pretrained(path: Union[str, Path]) -> "AbstractTokenizer":
+    def load_pretrained(
+        path: Union[str, Path], allow_legacy_pickle: bool = False
+    ) -> "AbstractTokenizer":
         """Loads a tokenizer instance from a file.
+
+        Accepts the JSON document written by :meth:`save_pretrained`.  Legacy
+        pickle files are refused by default -- unpickling executes arbitrary
+        code embedded in the file -- and are only loaded behind an explicit
+        opt-in (``allow_legacy_pickle=True`` or the environment variable
+        ``TRAJDL_ALLOW_LEGACY_TOKENIZER_PICKLE=1``); the granted path emits a
+        :class:`DeprecationWarning` before the payload executes and support
+        for it will be removed in a future version.  Re-save such files as
+        JSON.
 
         Parameters
         ----------
         path : Union[str, Path]
             The file path from which to load the tokenizer.
+        allow_legacy_pickle : bool, optional
+            Opt in to unpickling a non-JSON file despite code execution
+            risk, by default False (refuse).
 
         Returns
         -------
@@ -169,8 +198,10 @@ class AbstractTokenizer(ABC):
             The loaded tokenizer instance.
         """
         with open(Path(path), "rb") as f:
-            tokenizer = pickle.load(f)
-        return tokenizer
+            data = f.read()
+        return loads_tokenizer(
+            data, origin=str(path), allow_legacy_pickle=allow_legacy_pickle
+        )
 
     def token_to_id(self, loc: str | None) -> int:
         """Converts a single location string to its corresponding index.
@@ -192,7 +223,7 @@ class AbstractTokenizer(ABC):
 
     def encode_locseq(
         self,
-        loc_seq: Union[Iterable[str], LocSeq, pa.ListScalar],
+        loc_seq: Union[List[str], Tuple[str, ...], LocSeq, pa.ListScalar],
         add_bos: bool = False,
         add_eos: bool = False,
         return_as: str = "py",
@@ -204,8 +235,12 @@ class AbstractTokenizer(ABC):
 
         Parameters
         ----------
-        loc_seq : Union[Iterable[str], LocSeq, pa.ListScalar]
-            An iterable of location strings to be tokenized.
+        loc_seq : Union[List[str], Tuple[str, ...], LocSeq, pa.ListScalar]
+            The location sequence to tokenize: a typed ``LocSeq``, an Arrow
+            ``ListScalar`` (a row of a varlen string column), or a
+            list/tuple of location strings (the plain form returned by the
+            view accessors such as ``LocSeqView.seq``). Any other input is
+            rejected with ``ValueError``.
         add_bos : bool, optional
             Whether to prepend the Beginning-Of-Sequence (BOS) token, by default False.
         add_eos : bool, optional
@@ -219,7 +254,6 @@ class AbstractTokenizer(ABC):
         Union[List[int], np.ndarray, torch.LongTensor]
             The resulting sequence of token IDs in the specified format.
         """
-
         token_result = self._encode_locseq_impl(loc_seq)
         r = []
         if add_bos:
@@ -261,30 +295,42 @@ class AbstractTokenizer(ABC):
         """
         from ..datasets.arrow.convert import flat_values_offsets
 
+        # Two accepted arms: an Arrow varlen column (an Arrow column
+        # type, read through the named zero-copy fast path
+        # ``flat_values_offsets``), or the plain list-of-lists of location
+        # strings produced by view accessors (``LocSeqView.seq`` rows — the
+        # collate hot path). The per-element ``pa.ListScalar``
+        # fallback absorbs chunk iteration of an Arrow column handed over
+        # as an iterable of row scalars.
         if isinstance(loc_col, (pa.ChunkedArray, pa.Array)):
             values, offsets = flat_values_offsets(loc_col)
-            flat_list = values.tolist()
+            # Boundary: iterate the flat object array
+            # lazily into np.fromiter — no whole-column Python list copy.
+            flat_iter = iter(values)
+            flat_len = int(values.shape[0])
             offsets = offsets.astype(np.int64, copy=False)
         else:
             seqs = [s.as_py() if isinstance(s, pa.ListScalar) else s for s in loc_col]
             offsets = np.zeros(len(seqs) + 1, dtype=np.int64)
             np.cumsum([len(s) for s in seqs], out=offsets[1:])
-            flat_list = [loc for seq in seqs for loc in seq]
+            flat_iter = (loc for seq in seqs for loc in seq)
+            flat_len = int(offsets[-1])
 
         ids = np.fromiter(
-            (self.token_to_id(loc) for loc in flat_list),
+            (self.token_to_id(loc) for loc in flat_iter),
             dtype=np.int64,
-            count=len(flat_list),
+            count=flat_len,
         )
 
         lens = np.diff(offsets)
         if not add_bos and not add_eos:
             return ids, offsets
+
         out_offsets = np.zeros(len(lens) + 1, dtype=np.int64)
         np.cumsum(lens + int(add_bos) + int(add_eos), out=out_offsets[1:])
 
         out = np.empty(int(out_offsets[-1]), dtype=np.int64)
-        if len(flat_list):
+        if flat_len:
             shift = np.repeat(out_offsets[:-1] + int(add_bos) - offsets[:-1], lens)
             out[np.arange(len(ids), dtype=np.int64) + shift] = ids
         if add_bos:
@@ -307,18 +353,30 @@ class AbstractTokenizer(ABC):
             raise ValueError("`return_as` only supports {'py', 'np', 'pt'}")
 
     def _encode_locseq_impl(
-        self, loc_seq: Union[Iterable[str], LocSeq, pa.ListScalar]
+        self, loc_seq: Union[List[str], Tuple[str, ...], LocSeq, pa.ListScalar]
     ) -> List[int]:
         """Internal implementation for tokenizing a location sequence.
 
-        This method handles different input collection types and performs the core
-        token-to-ID conversion by calling `token_to_id` for each token.
+        The accepted shapes are the typed ``LocSeq``, the Arrow ``ListScalar``
+        row form, and the list/tuple of location strings produced by the
+        view accessors; everything else raises ``ValueError``. A bare
+        ``str`` would otherwise iterate character-by-character and a
+        ``dict`` would iterate its keys — both silently degraded to
+        all-UNK token streams instead of failing.
         """
         if isinstance(loc_seq, pa.ListScalar):
-            loc_seq = loc_seq.as_py()
+            seq = loc_seq.as_py()
         elif isinstance(loc_seq, LocSeq):
-            loc_seq = loc_seq.seq
-        return [self.token_to_id(loc) for loc in loc_seq]
+            seq = loc_seq.seq
+        elif isinstance(loc_seq, (list, tuple)):
+            seq = loc_seq
+        else:
+            raise ValueError(
+                "`loc_seq` should be an instance of {'LocSeq', "
+                "'pyarrow ListScalar', 'list/tuple of location strings'}, "
+                f"got {type(loc_seq).__name__}"
+            )
+        return [self.token_to_id(loc) for loc in seq]
 
     def __len__(self) -> int:
         """Returns the size of the vocabulary."""

@@ -12,9 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# TODO(WIREUP): `UniteGridTokenizer` lands with the UniTE slice; the final
-# wire-up restores the reference __init__.py verbatim.
 from .abstract import AbstractTokenizer
+from .bucketizers import Bucketizer
 from .locseq import LocSeqTokenizer
 from .simple import SimpleTokenizer
 from .t2vec import T2VECTokenizer

@@ -19,7 +19,7 @@ import pytest
 import torch
 from trajdl.utils import (
     AUTO_WORKER_CAP_DEFAULT,
-    _cgroup_cpu_quota,
+    cgroup_cpu_quota,
     find_best_checkpoint,
     get_num_cpus,
     tiny_value_of_dtype,
@@ -37,23 +37,23 @@ def test_try_gpu(mock_device_count):
     assert device == torch.device("cpu")
 
 
-@patch("trajdl.utils._cgroup_cpu_quota", return_value=None)
+@patch("trajdl.utils.cgroup_cpu_quota", return_value=None)
 @patch("os.sched_getaffinity", return_value=set(range(4)))
 def test_get_num_cpus_affinity(mock_affinity, mock_quota):
     assert get_num_cpus() == 4
 
 
-@patch("trajdl.utils._cgroup_cpu_quota", return_value=8)
+@patch("trajdl.utils.cgroup_cpu_quota", return_value=8)
 @patch("os.sched_getaffinity", return_value=set(range(96)))
 def test_get_num_cpus_cgroup_quota(mock_affinity, mock_quota):
-    # 云上容器形态：亲和性是宿主 96 核，真正的配额在 CFS quota（8 核）
+    # 外部调度容器形态：亲和性是宿主 96 核，真正的配额在 CFS quota（8 核）
     assert get_num_cpus() == 8
 
 
 def test_get_num_cpus_fallback(monkeypatch):
     import os
 
-    monkeypatch.setattr("trajdl.utils._cgroup_cpu_quota", lambda: None)
+    monkeypatch.setattr("trajdl.utils.cgroup_cpu_quota", lambda: None)
     monkeypatch.delattr(os, "sched_getaffinity", raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 3)
     assert get_num_cpus() == 3
@@ -65,7 +65,7 @@ def test_get_num_cpus_auto_cap(monkeypatch):
     # with the worker count and the workers die with SIGBUS.
     import os
 
-    monkeypatch.setattr("trajdl.utils._cgroup_cpu_quota", lambda: None)
+    monkeypatch.setattr("trajdl.utils.cgroup_cpu_quota", lambda: None)
     monkeypatch.setattr(os, "sched_getaffinity", lambda _: set(range(184)))
     monkeypatch.delenv("TRJDL_AUTO_WORKER_CAP", raising=False)
     assert get_num_cpus() == AUTO_WORKER_CAP_DEFAULT
@@ -74,7 +74,7 @@ def test_get_num_cpus_auto_cap(monkeypatch):
 def test_get_num_cpus_auto_cap_env_override(monkeypatch):
     import os
 
-    monkeypatch.setattr("trajdl.utils._cgroup_cpu_quota", lambda: None)
+    monkeypatch.setattr("trajdl.utils.cgroup_cpu_quota", lambda: None)
     monkeypatch.setattr(os, "sched_getaffinity", lambda _: set(range(184)))
     monkeypatch.setenv("TRJDL_AUTO_WORKER_CAP", "8")
     assert get_num_cpus() == 8
@@ -87,7 +87,7 @@ def test_get_num_cpus_auto_cap_below_quota(monkeypatch):
     # The cap must never raise a count already below it.
     import os
 
-    monkeypatch.setattr("trajdl.utils._cgroup_cpu_quota", lambda: 8)
+    monkeypatch.setattr("trajdl.utils.cgroup_cpu_quota", lambda: 8)
     monkeypatch.setattr(os, "sched_getaffinity", lambda _: set(range(96)))
     monkeypatch.delenv("TRJDL_AUTO_WORKER_CAP", raising=False)
     assert get_num_cpus() == 8
@@ -112,12 +112,12 @@ def _patch_cgroup_open(monkeypatch, files):
 
 def test_cgroup_cpu_quota_v2(monkeypatch):
     _patch_cgroup_open(monkeypatch, {"/sys/fs/cgroup/cpu.max": "800000 100000\n"})
-    assert _cgroup_cpu_quota() == 8
+    assert cgroup_cpu_quota() == 8
 
 
 def test_cgroup_cpu_quota_v2_unlimited(monkeypatch):
     _patch_cgroup_open(monkeypatch, {"/sys/fs/cgroup/cpu.max": "max 100000\n"})
-    assert _cgroup_cpu_quota() is None
+    assert cgroup_cpu_quota() is None
 
 
 def test_cgroup_cpu_quota_v1(monkeypatch):
@@ -129,7 +129,7 @@ def test_cgroup_cpu_quota_v1(monkeypatch):
             "/sys/fs/cgroup/cpu/cpu.cfs_period_us": "100000\n",
         },
     )
-    assert _cgroup_cpu_quota() == 12
+    assert cgroup_cpu_quota() == 12
 
 
 def test_cgroup_cpu_quota_v1_unlimited(monkeypatch):
@@ -141,7 +141,7 @@ def test_cgroup_cpu_quota_v1_unlimited(monkeypatch):
             "/sys/fs/cgroup/cpu/cpu.cfs_period_us": "100000\n",
         },
     )
-    assert _cgroup_cpu_quota() is None
+    assert cgroup_cpu_quota() is None
 
 
 @patch(
@@ -222,6 +222,52 @@ def test_find_best_checkpoint_error(mock_listdir):
 def test_find_best_checkpoint_maximizing(mock_listdir):
     best_checkpoint = find_best_checkpoint("dummy_path", is_maximizing=True)
     assert best_checkpoint == "model-epoch=003-val_loss=1.5.ckpt"
+
+
+def test_find_best_checkpoint_metric_key_filter(tmp_path):
+    d = tmp_path / "v0"
+    d.mkdir()
+    (d / "m-epoch=1-val_loss=0.9.ckpt").write_bytes(b"x")
+    (d / "m-epoch=2-val_vec_loss=0.1.ckpt").write_bytes(b"x")
+    assert find_best_checkpoint(
+        str(tmp_path), metric_key="val_vec_loss", recursive=True
+    ) == str(d / "m-epoch=2-val_vec_loss=0.1.ckpt")
+
+
+def test_find_best_checkpoint_trailing_dot_no_longer_crashes(tmp_path):
+    d = tmp_path / "run"
+    d.mkdir()
+    (d / "trjsr-epoch=04-val_vec_loss=0.0560.ckpt").write_bytes(b"x")
+    (d / "trjsr-epoch=09-val_vec_loss=0.0812.ckpt").write_bytes(b"x")
+    assert find_best_checkpoint(
+        str(tmp_path), metric_key="val_vec_loss", recursive=True
+    ) == str(d / "trjsr-epoch=04-val_vec_loss=0.0560.ckpt")
+
+
+def test_find_best_checkpoint_recursive_returns_full_path(tmp_path):
+    d = tmp_path / "v1" / "checkpoints"
+    d.mkdir(parents=True)
+    (d / "m-epoch=0-val_loss=0.5.ckpt").write_bytes(b"x")
+    assert find_best_checkpoint(str(tmp_path), recursive=True) == str(
+        d / "m-epoch=0-val_loss=0.5.ckpt"
+    )
+
+
+def test_find_best_checkpoint_metric_key_absent_raises(tmp_path):
+    d = tmp_path / "v0"
+    d.mkdir()
+    (d / "m-epoch=0-val_loss=0.5.ckpt").write_bytes(b"x")
+    with pytest.raises(ValueError):
+        find_best_checkpoint(str(tmp_path), metric_key="val_vec_loss", recursive=True)
+
+
+def test_find_best_checkpoint_negative_value_not_selected(tmp_path):
+    # 值段只接受非负数；负值文件名不是候选，唯一候选也不选中（抛 ValueError）
+    d = tmp_path / "run"
+    d.mkdir()
+    (d / "m-epoch=1-val_loss=-0.5.ckpt").write_bytes(b"x")
+    with pytest.raises(ValueError):
+        find_best_checkpoint(str(tmp_path), recursive=True)
 
 
 def test_tiny_value_of_dtype():

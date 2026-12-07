@@ -24,7 +24,7 @@ import torch
 import yaml
 
 from ..tokenizers.abstract import AbstractTokenizer
-from ..tokenizers.slot import Bucketizer
+from ..tokenizers.bucketizers import Bucketizer
 from ..tokenizers.t2vec import T2VECTokenizer
 from .callbacks import EpochLogPrinter
 
@@ -48,7 +48,7 @@ def tiny_value_of_dtype(dtype: torch.dtype) -> float:
         raise TypeError("Does not support dtype " + str(dtype))
 
 
-def _cgroup_cpu_quota() -> Optional[int]:
+def cgroup_cpu_quota() -> Optional[int]:
     """
     CPU quota (in cores) enforced by the container's cgroup, or None.
 
@@ -118,7 +118,7 @@ def get_num_cpus() -> int:
     candidates = []
     if hasattr(os, "sched_getaffinity"):
         candidates.append(len(os.sched_getaffinity(0)))
-    quota = _cgroup_cpu_quota()
+    quota = cgroup_cpu_quota()
     if quota is not None:
         candidates.append(quota)
     if not candidates:
@@ -149,10 +149,27 @@ def try_gpu(i=0):
     return torch.device("cpu")
 
 
-def find_best_checkpoint(dir_path: str, is_maximizing: bool = False) -> str:
+def find_best_checkpoint(
+    dir_path: str,
+    is_maximizing: bool = False,
+    metric_key: str | None = None,
+    recursive: bool = False,
+) -> str:
     """
     Find the best checkpoint file based on the metric encoded in its filename
     (e.g. ``val_loss`` or ``val_acc1``).
+
+    Accepted file names must match
+    ``{prefix}-epoch={epoch}-{metric}={value}.ckpt`` exactly, where:
+
+    - ``prefix`` matches ``[A-Za-z0-9_]+`` (no hyphens);
+    - ``metric`` matches ``[A-Za-z0-9_]+``;
+    - ``value`` matches ``\\d+(\\.\\d+)?([eE][-+]?\\d+)?`` — non-negative, with
+      no leading ``+`` / ``-``;
+    - the name must end exactly in ``.ckpt``.
+
+    Only files directly inside ``dir_path`` are considered unless
+    ``recursive=True``.
 
     Parameters
     ----------
@@ -165,15 +182,31 @@ def find_best_checkpoint(dir_path: str, is_maximizing: bool = False) -> str:
         (e.g. val_acc1). If False, it seeks the checkpoint with the lowest
         value (e.g. val_loss). Default is False.
 
+    metric_key : str | None, optional
+        When given, only checkpoint files whose metric segment equals this
+        key exactly are considered (e.g. ``"val_vec_loss"`` skips
+        ``val_loss`` / ``train_loss`` files). ``None`` leaves the metric
+        segment unrestricted. Default is None.
+
+    recursive : bool, optional
+        If True, walk ``dir_path`` recursively (Lightning's
+        ``lightning_logs/version_X/checkpoints`` tree) and return the joined
+        full path; if False, scan only ``dir_path`` itself and return the
+        bare file name. Default is False.
+
     Returns
     -------
     str
-        The filename of the best checkpoint based on the specified criteria.
+        The filename (non-recursive) or full path (recursive) of the best
+        checkpoint based on the specified criteria.
 
     Raises
     ------
     ValueError
         If no valid checkpoint files are found in the specified directory.
+    FileNotFoundError
+        If ``dir_path`` does not exist (raised by ``os.listdir`` in the
+        non-recursive mode, or explicitly checked in the recursive mode).
 
     Examples
     --------
@@ -181,24 +214,44 @@ def find_best_checkpoint(dir_path: str, is_maximizing: bool = False) -> str:
     >>> print(best_checkpoint_name)
     'model-epoch=004-val_loss=2.498780.ckpt'
     """
+    # 匹配 Lightning checkpoint 文件名模板 `{name}-epoch={epoch}-{metric}={value}.ckpt`
+    # 的指标段；name 前缀不限（model-/tuler-/trajcl-…），last.ckpt 等无 `epoch=`
+    # 段的文件天然不匹配。两端锚定：`0.0560.ckpt` 这类尾点多值中，值组在尾点前
+    # 停住（取 `0.0560`），尾点由字面 `\.ckpt` 吸收，`float()` 拿到的是干净数字、
+    # 不会失败。
+    pattern = re.compile(
+        r"^[A-Za-z0-9_]+-epoch=(\d+)-([A-Za-z0-9_]+)=(\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\.ckpt$"
+    )
 
-    # 获取目录下的所有文件
-    files = os.listdir(dir_path)
-
-    # 用于存储校验损失和对应的文件名
+    # (epoch, metric value, returned path) 三元组
     checkpoints = []
 
-    # 匹配文件名中的 epoch 和被监控指标（Lightning checkpoint 文件名模板
-    # `{name}-epoch={epoch}-{metric}={value}.ckpt` 的指标段；name 前缀不限
-    # （model-/tuler-/trajcl-…），last.ckpt 等无 `epoch=` 段的文件天然不匹配）
-    pattern = r"[A-Za-z0-9_]+-epoch=(\d+)-([A-Za-z0-9_]+)=([0-9e\.-]+)\.ckpt"
-
-    for file in files:
-        match = re.match(pattern, file)
-        if match:
-            epoch = int(match.group(1))
-            metric = float(match.group(3))
-            checkpoints.append((epoch, metric, file))
+    if recursive:
+        if not os.path.isdir(dir_path):
+            raise FileNotFoundError(dir_path)
+        for root, _dirs, files in os.walk(dir_path):
+            for file in sorted(files):
+                match = pattern.match(file)
+                if match is None:
+                    continue
+                if metric_key is not None and match.group(2) != metric_key:
+                    continue
+                checkpoints.append(
+                    (
+                        int(match.group(1)),
+                        float(match.group(3)),
+                        os.path.join(root, file),
+                    )
+                )
+    else:
+        # 获取目录下的所有文件（目录不存在时 FileNotFoundError 由此自然抛出）
+        for file in os.listdir(dir_path):
+            match = pattern.match(file)
+            if match is None:
+                continue
+            if metric_key is not None and match.group(2) != metric_key:
+                continue
+            checkpoints.append((int(match.group(1)), float(match.group(3)), file))
 
     # 如果没有找到有效的 checkpoint，抛出错误
     if not checkpoints:
@@ -210,15 +263,24 @@ def find_best_checkpoint(dir_path: str, is_maximizing: bool = False) -> str:
     else:
         best_checkpoint = min(checkpoints, key=lambda x: x[1])
 
-    return best_checkpoint[2]  # 返回文件名
+    return best_checkpoint[2]  # 返回文件名（递归模式为完整路径）
 
 
-def load_tokenizer(tokenizer: Union[str, Path, AbstractTokenizer]) -> AbstractTokenizer:
+def load_tokenizer(
+    tokenizer: Union[str, Path, AbstractTokenizer],
+    allow_legacy_pickle: bool = False,
+) -> AbstractTokenizer:
     """
     load a tokenizer from a path of instance
+
+    ``allow_legacy_pickle`` opts the path face in to loading a legacy pickle
+    tokenizer despite code execution risk (see
+    :meth:`AbstractTokenizer.load_pretrained`); instances pass through.
     """
     if isinstance(tokenizer, str) or isinstance(tokenizer, Path):
-        return AbstractTokenizer.load_pretrained(tokenizer)
+        return AbstractTokenizer.load_pretrained(
+            tokenizer, allow_legacy_pickle=allow_legacy_pickle
+        )
     elif isinstance(tokenizer, AbstractTokenizer):
         return tokenizer
     else:
@@ -227,9 +289,18 @@ def load_tokenizer(tokenizer: Union[str, Path, AbstractTokenizer]) -> AbstractTo
         )
 
 
-def load_bucketizer(bucketizer: Union[str, Bucketizer]) -> Bucketizer:
+def load_bucketizer(
+    bucketizer: Union[str, Bucketizer], allow_legacy_pickle: bool = False
+) -> Bucketizer:
+    """
+    load a bucketizer from a path of instance
+
+    ``allow_legacy_pickle`` opts the path face in to loading a legacy pickle
+    bucketizer despite code execution risk (see :meth:`Bucketizer.load`);
+    instances pass through.
+    """
     if isinstance(bucketizer, str):
-        return Bucketizer.load(bucketizer)
+        return Bucketizer.load(bucketizer, allow_legacy_pickle=allow_legacy_pickle)
     elif isinstance(bucketizer, Bucketizer):
         return bucketizer
     else:

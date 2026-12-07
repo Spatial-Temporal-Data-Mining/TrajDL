@@ -12,13 +12,29 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Numerical bucketizers (not tokenizers).
+
+Classes in this module map continuous values onto integer bucket indices.
+They live inside the ``trajdl.tokenizers`` package because their buckets feed
+token-id-shaped embedding lookups, but they are **not** part of the tokenizer
+system: they carry no vocabulary and no ``fit`` / ``encode`` protocol.
+
+:class:`Bucketizer` moved here from ``trajdl.tokenizers.slot`` on
+2026-12-04).  The open JSON persistence format pins the class's module path
+into every document it writes, so documents saved before the relocation still
+name ``trajdl.tokenizers.slot``; :mod:`trajdl.tokenizers.serialization`
+remaps that old module path on load (``RELOCATED_MODULES``), so pre-relocation
+artifacts keep loading unchanged.
+"""
+
 import os
-import pickle
 import warnings
 from pathlib import Path
 from typing import Union
 
 import torch
+
+from .serialization import dumps_tokenizer, loads_tokenizer
 
 
 class Bucketizer:
@@ -107,13 +123,31 @@ class Bucketizer:
         return indices.long()
 
     def save(self, path: Union[str, Path]):
+        """Saves the bucketizer to a file as a JSON document.
+
+        Uses the open ``trajdl_tokenizer`` JSON format (see
+        :mod:`trajdl.tokenizers.serialization`); ``bucket_size`` is derived
+        and recomputed on load.  See
+        :meth:`~trajdl.tokenizers.abstract.AbstractTokenizer.save_pretrained`.
+        """
         p = Path(path)
         folder = p.parent
         os.makedirs(folder, exist_ok=True)
-        with open(p, "wb") as f:
-            pickle.dump(self, f)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(dumps_tokenizer(self))
 
     @staticmethod
-    def load(path: Union[str, Path]) -> "Bucketizer":
+    def load(path: Union[str, Path], allow_legacy_pickle: bool = False) -> "Bucketizer":
+        """Loads a bucketizer from a JSON file.
+
+        Legacy pickle files are refused by default and only load behind an
+        explicit opt-in (``allow_legacy_pickle=True`` or the environment
+        variable ``TRAJDL_ALLOW_LEGACY_TOKENIZER_PICKLE=1``, with a
+        :class:`DeprecationWarning`); see
+        :meth:`~trajdl.tokenizers.abstract.AbstractTokenizer.load_pretrained`.
+        """
         with open(path, "rb") as f:
-            return pickle.load(f)
+            data = f.read()
+        return loads_tokenizer(
+            data, origin=str(path), allow_legacy_pickle=allow_legacy_pickle
+        )
