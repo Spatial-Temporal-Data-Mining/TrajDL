@@ -1,14 +1,29 @@
+# NOTE: these workflows only run when the repository is mirrored to GitHub.
 name: Test TrajDL on branch main
 
 on:
   push:
     branches:
-      - main
+      - master
+      - dev
   pull_request:
     branches:
-      - main
+      - master
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # ruff 版本与 pyproject [tool.ruff.lint] 门禁配套 pin，升级须全仓复跑
+      - name: Ruff lint (pinned)
+        run: |
+          pipx install ruff==0.16.8
+          ruff check .
+
   build:
 
     runs-on: ubuntu-latest
@@ -35,11 +50,14 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-        python -m pip install .[dev,docs]
+        python -m pip install .
+        # Dev/docs tooling moved to [dependency-groups] (PEP 735); extras no longer carry it.
+        python -m pip install uv
+        uv pip install --system --group dev --group docs
 
     - name: Cache datasets
       id: cache-datasets
-      uses: actions/cache@v3
+      uses: actions/cache@v4
       with:
         path: ~/.cache/trajdl
         key: trajdl-cache-datasets
@@ -47,10 +65,9 @@ jobs:
     - name: Test with pytest
       run: |
         autoflake -j 0 --remove-all-unused-imports --in-place --recursive --ignore-init-module-imports .
-        isort -j -1 .
         black .
         pytest -s
-    
+
     - name: Build package
       run: |
         if [ "${{ matrix.python-version }}" = "3.12" ]; then

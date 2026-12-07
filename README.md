@@ -9,43 +9,144 @@
 
 [![License](https://img.shields.io/badge/License-Apache_License_2.0-purple)](./LICENSE)
 [![Docs](https://img.shields.io/badge/Docs-TrajDL-blue)](https://trajdl.readthedocs.io/en/latest/)
-[![Python](https://img.shields.io/badge/Python-3.10+-green)](https://www.python.org/)
-[![PyTorch](https://img.shields.io/badge/Pytorch-2.1.0+-green)](https://pytorch.org/)
+[![Python](https://img.shields.io/badge/Python-3.10--3.12-green)](https://www.python.org/)
+[![PyTorch](https://img.shields.io/badge/Pytorch-2.6.0-green)](https://pytorch.org/)
 [![Lightning](https://img.shields.io/badge/Lightning-2.3.3+-green)](https://lightning.ai/docs/pytorch/stable/)
 
 
 </div>
 
-**备注：最近太忙，但还是有在更新的，还没推到main分支，最近使用rust将所有C++代码替换掉了，还在测试中🤣。**
+`TrajDL` implements multiple SOTA deep learning models from the trajectory data mining field, giving researchers and engineers an easy-to-use, efficient, and reliable development tool for rapidly running experiments and application development. `TrajDL` has several key features:
 
-`TrajDL`提供了轨迹数据挖掘领域中的多个SOTA深度学习模型的实现，为研究人员、工程师提供易用、高效、可靠的开发工具，可以快速开展实验和应用开发。TrajDL有几个关键特性：
+- **Built on Arrow, PyTorch, and Lightning**
 
-- **基于Arrow，Pytorch和Lightning**
+  `TrajDL` builds its data layer on `Arrow`, its models on `PyTorch`, and its training and validation flows on `Lightning`, fully combining the strengths of each framework.
 
-  `TrajDL`的数据部分构建在`Arrow`之上，模型部分构建在`Pytorch`之上，训练与验证流程构建在`Lightning`之上，充分结合各个框架工具的优势。
+- **Efficient tools**
 
-- **高效的工具**
+  `TrajDL` provides efficient tools such as `Dataset`, `Tokenizer`, and `GridSystem`. Zero-copy support significantly reduces data processing time and memory use. The efficient `Tokenizer` and `GridSystem` can convert data at any time, with no pre-processing required.
 
-  `TrajDL`提供了高效的工具，比如高效的`Dataset`，`Tokenizer`，`GridSystem`。出色的零拷贝特性可以显著降低数据的处理时间，节省内存使用。高效的`Tokenizer`和`GridSystem`可以随时转换数据，无需预先处理数据。
+- **Extensibility**
 
-- **可扩展性**
+  `TrajDL` is highly modular and does not constrain user code — users can extract exactly the tools they need from `TrajDL`, whenever they need them. `TrajDL` also interoperates with `Polars`, `Pandas`, and `PyArrow`, so data processed with common scientific-computing tools imports easily into `TrajDL`'s data system. `TrajDL` also supports both APIs and configuration files for experiments and development, improving the user experience.
 
-  `TrajDL`高度模块化，不会约束用户的代码，用户可以随时从`TrajDL`里面取出自己需要使用的工具。`TrajDL`还打通了与`Polars`，`Pandas`，`PyArrow`等工具的接口，用户使用常用的科学计算工具处理后的数据可以轻松导入到`TrajDL`的数据体系。另外`TrajDL`同时支持API与配置文件两种方式开展实验与开发，尽可能提升用户体验。
+- **Reproduction scripts for SOTA models**
 
-- **包含SOTA模型的实验复现脚本**
-
-  `TrajDL`提供了SOTA模型的复现脚本，用户可以通过脚本重现论文内的实验结果，部分场景下`TrajDL`具备比论文场景更优的效果。
+  `TrajDL` provides reproduction scripts for SOTA models, so users can reproduce the experimental results reported in the papers; in some scenarios `TrajDL` outperforms the results reported in the original papers.
 
 
-# 文档 📕
+# Documentation 📕
 
-简体中文文档参阅：[简体中文文档](https://trajdl.readthedocs.io/en/latest/)
-
-*English documentation will be provided in subsequent versions.*
+The Simplified Chinese documentation is available at: [Simplified Chinese documentation](https://trajdl.readthedocs.io/en/latest/)
 
 # Benchmark 🚀
 
-[`scripts/benchmark`](scripts/benchmark)目录下存储了`TrajDL`提供的benchmark复现脚本，针对各个论文使用`TrajDL`进行了实验复现。
+The [`scripts/benchmark`](scripts/benchmark) directory stores the benchmark reproduction scripts `TrajDL` provides, reproducing the experiments of each paper with `TrajDL`.
 
 # License
-本项目使用**Apache License 2.0**，详见[LICENSE](LICENSE)。
+This project is licensed under **Apache License 2.0**; see [LICENSE](LICENSE). Redistributed third-party source files are attributed in [NOTICE](NOTICE) per Apache-2.0 §4(d) (full license texts in [THIRD-PARTY-LICENSES](THIRD-PARTY-LICENSES)); byte-level overlap with upstream sources is guarded by a versioned copy-detection gate (baseline scan) maintained in the contributor layer of the source repository.
+
+# Building a Local Environment
+
+Installation takes one of two routes: install the **PyPI public release** (for general users; the current public version is `0.1.0`), or build and install **this repository's current version** locally (`0.2.0`, not yet published to any public channel — the latest public-channel version is still `0.1.0`). `torch` must be installed from the official PyTorch index for your hardware (`.../whl/cpu` for CPU, `.../whl/cu124` for CUDA 12.4); `pyg_lib` and `torch_spline_conv` are installed from the official PyG wheel page, and the suffix must match the installed torch variant (`+cpu` for the CPU build, `+cu124` for the GPU build). `torch_geometric` and the three PyG wheel packages are **only needed by TrajCL's node2vec pre-training script** (`scripts/benchmark/trajcl/scripts/train_node2vec.py`, driven by `scripts/benchmark/trajcl/pretrain.sh`, plus its embedding consumer `scripts/benchmark/common/scripts/trajcl_samples.py`); the TrajDL core library does not depend on them.
+
+## Installing the PyPI Public Release
+
+Choose one of the two paths according to your hardware; the full CPU and GPU paths are below and **must not be mixed**: the PyG wheel page suffix must match the installed torch variant (CPU corresponds to `torch-2.6.0+cpu.html`, CUDA 12.4 to `torch-2.6.0+cu124.html`).
+
+**CPU path (uv)**
+
+```bash
+uv venv --python 3.12 .venv
+uv init                       # skip if a pyproject.toml already exists
+uv add trajdl                 # PyPI public release 0.1.0
+uv add torch==2.6.0 --index https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
+uv add torch_geometric --index-strategy unsafe-best-match
+uv add pyg_lib==0.5.0+pt26cpu torch_spline_conv==1.2.2+pt26cpu -f https://data.pyg.org/whl/torch-2.6.0+cpu.html --index-strategy unsafe-best-match
+uv lock -f https://data.pyg.org/whl/torch-2.6.0+cpu.html --index-strategy unsafe-best-match
+```
+
+All three parameters above (the same applies to both uv paths) are indispensable — none may be dropped; each was verified hands-on on uv 0.11:
+
+- `--index-strategy unsafe-best-match`: the official PyTorch index also mirrors some ancient versions of common dependencies (e.g. `requests==2.28.1`), and uv's default first-index strategy would pin same-named packages to the PyTorch index, leaving `trajdl`'s dependency (`requests>=2.31`) unsatisfiable and failing resolution outright; this strategy lets candidate versions from all indexes take part in resolution. `uv add` does **not** persist this strategy into pyproject.toml, so every subsequent command must carry it.
+- Pin `pyg_lib`/`torch_spline_conv` to the `+pt26cpu` local versions: only source distributions exist for them on PyPI, and building from source fails because the torch build dependency is not declared, so if the resolver selects the source distribution, the build will fail; pinning the local versions guarantees that only prebuilt wheels are taken from the wheel page.
+- The final `uv lock -f ...` line: the `-f` (find-links) wheel page is **not** recorded into pyproject.toml by `uv add`, so when re-running `uv lock` on its own to verify resolution you must pass the same wheel page again; otherwise `pyg_lib` is reported as "package not found".
+
+**CPU path (pip equivalent commands)**
+
+```bash
+pip install trajdl
+pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+pip install torch_geometric
+pip install pyg_lib torch_spline_conv -f https://data.pyg.org/whl/torch-2.6.0+cpu.html
+```
+
+**GPU path (CUDA 12.4, uv)**
+
+```bash
+uv venv --python 3.12 .venv
+uv init                       # skip if a pyproject.toml already exists
+uv add trajdl                 # PyPI public release 0.1.0
+uv add torch==2.6.0 --index https://download.pytorch.org/whl/cu124 --index-strategy unsafe-best-match
+uv add torch_geometric --index-strategy unsafe-best-match
+uv add pyg_lib==0.5.0+pt26cu124 torch_spline_conv==1.2.2+pt26cu124 -f https://data.pyg.org/whl/torch-2.6.0+cu124.html --index-strategy unsafe-best-match
+uv lock -f https://data.pyg.org/whl/torch-2.6.0+cu124.html --index-strategy unsafe-best-match
+```
+
+The necessity of the three parameters is the same as explained for the CPU path (the `+pt26cu124` suffix is bound to the CUDA 12.4 variant).
+
+**GPU path (CUDA 12.4, pip equivalent commands)**
+
+```bash
+pip install trajdl
+pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+pip install torch_geometric
+pip install pyg_lib torch_spline_conv -f https://data.pyg.org/whl/torch-2.6.0+cu124.html
+```
+
+## Local Build of This Repository's Development Version
+
+This repository's current version (`0.2.0`) has not been published to PyPI (the public version is still `0.1.0`); build the wheel locally and install it (the build includes a Rust extension and therefore requires the Rust toolchain):
+
+```bash
+uv venv --python 3.12 .venv   # create the virtual environment first (any of 3.10-3.12 works), otherwise uv pip install fails with "No virtual environment found"
+uv build --wheel              # artifacts are written to dist/, the filenames carry the actual version and platform ABI tags
+uv pip install dist/*.whl     # install via the wildcard to avoid hard-coding the version and tags
+```
+
+## Optional Acceleration (Mainland China Networks)
+
+The following mirrors only accelerate downloads within mainland China networks and are optional. The mirrors are not part of this project's supply chain: dependency resolution and versions follow the declarations in `pyproject.toml` and `uv.lock` (locked against the PyPI and PyTorch official indexes) — the official indexes are always the sole upstream basis, and the mirrors only change the download channel, never the version basis. When installing through the mirror indexes, the PyG wheel page suffix must likewise match the chosen torch variant. Rewrite the corresponding commands above as (the example uses CUDA 12.4, so the PyG page is `+cu124.html`):
+
+```bash
+uv add --default-index https://mirrors.aliyun.com/pypi/simple trajdl==0.1.0
+uv add "torch==2.6.0+cu124" -f https://mirrors.aliyun.com/pytorch-wheels/cu124
+uv add torch_geometric -f https://mirrors.aliyun.com/pytorch-wheels/cu124
+uv add pyg_lib==0.5.0+pt26cu124 torch_spline_conv==1.2.2+pt26cu124 -f https://mirrors.aliyun.com/pytorch-wheels/cu124 -f https://data.pyg.org/whl/torch-2.6.0+cu124.html
+uv lock -f https://mirrors.aliyun.com/pytorch-wheels/cu124 -f https://data.pyg.org/whl/torch-2.6.0+cu124.html
+```
+
+Three differences from the official-path commands (verified on uv 0.11): `--default-index` has already rewritten the sole index to the Aliyun PyPI mirror, so there is no dual-index shadowing and `--index-strategy` is no longer needed; Aliyun's pytorch-wheels is a flat wheel page rather than a PEP 503 index, so `--index` would 404 — you must use `-f` and pin the `+cu124` local version (to keep resolution from falling onto the same-named package on PyPI, which cannot be built); neither `-f` wheel page is written into pyproject.toml, so a final standalone `uv lock` check must pass them again verbatim.
+
+# Reproducibility — One-Click Verification ✅
+
+Don't want to take the project's word for its quality gates? `verify.sh` in the repository root lets anyone re-run them on their own machine:
+
+```bash
+bash verify.sh
+```
+
+The script needs a working environment for this repository (see **Building a Local Environment** above — it discovers `$VIRTUAL_ENV`, then a `.venv`/`venv` directory in the repository root, and refuses to run on a bare system interpreter). It then executes the repository's contract gates in sequence — an orchestration layer over the existing gate scripts that adds no checks of its own:
+
+| Gate | What it checks |
+| ---- | -------------- |
+| `compliance` | the compliance pytest gates, shipped and contributor-zone directories together — the machine-checked contract suite (public-language, license, ratchet and registry gates) |
+| `matrix` | the full machine compliance matrix: thousands of decision points per algorithm and rule dimension, tallied `PASS/FAIL/WARN/SKIP/NA/ERR`; the binding rule is FAIL = 0 and ERR = 0, and the run prints the authoritative counts itself (they currently stand at zero of both) |
+| `ast-lock` | the AST semantic lock over the comment/docstring-normalized code face |
+| `verbatim` | the versioned copy-detection license gate mentioned under **License**; on a plain clone the upstream baseline snapshots are absent, and the gate reports its own documented degrade-to-green SKIP instead of pretending to have checked |
+| `rust` | the Rust unit and integration tests (`cargo test`; reported SKIP when the Rust toolchain is not installed) |
+| `ruff` | the pinned ruff lint — advisory surface only: the current tip carries a small registered set of pre-existing findings, printed verbatim so you can compare; ruff never decides the overall verdict here |
+
+The run closes with a summary table (`PASS`/`FAIL`/`SKIP` per gate, each SKIP carrying its reason) and a single exit code: non-zero if and only if a substantive gate failed. Expect a few minutes for the Python gates; the Rust gate additionally needs a cargo build and is slower on a cold cache. The full functional test suite is deliberately out of scope for this entry point — it belongs to the development workflow.
+
+A single gate can be run on its own, e.g. `VERIFY_ONLY=matrix bash verify.sh` (valid names: the six gate rows above, comma-separated lists allowed). To pin the interpreter explicitly, set `VERIFY_PY=/path/to/python`.

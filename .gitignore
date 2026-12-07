@@ -66,15 +66,15 @@ instance/
 # Sphinx documentation
 docs/_build/
 docs/api/
+# mystnb execution artifacts (poison repo-wide lint with phantom errors)
+docs/jupyter_execute/
+docs/_build_review/
 
 # PyBuilder
 target/
 
 # Jupyter Notebook
 .ipynb_checkpoints
-
-# pyenv
-.python-version
 
 # celery beat schedule file
 celerybeat-schedule
@@ -104,19 +104,26 @@ venv.bak/
 # mypy
 .mypy_cache/
 
-# Rust / maturin build artifacts
-target/
-.maturin/
-python/**/*.so
-python/**/*.pyd
-*.egg-info/
-
 # add
 .idea/
 .vscode/
+.qoder/
 output/
 lightning_logs/
 processed_data/
 .ipynb_checkpoints/
 typings/
 .DS_Store
+.hooks/
+
+# superpowers SDD workspace (git-ignored scratch)
+.superpowers/
+
+# local scratch for dev-zone runs (never committed)
+dev/tmp/
+
+# agent worktrees (local isolation dirs)
+.worktrees/
+
+# local placement of the authors-licensed unitraj sample corpus (never committed)
+data/worldtrace_sample.pkl

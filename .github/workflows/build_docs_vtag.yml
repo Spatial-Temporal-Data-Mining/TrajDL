@@ -1,3 +1,4 @@
+# NOTE: these workflows only run when the repository is mirrored to GitHub.
 name: Build v Docs and Publish
 
 on:

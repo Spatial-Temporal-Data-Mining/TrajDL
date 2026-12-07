@@ -24,6 +24,10 @@ corresponding TrajDL file(s) are listed, per Apache License 2.0 section
    consumption for input-contiguity compatibility; semantics are
    unchanged. Adapted in:
      python/trajdl/algorithms/trajmamba/_vendor/ssd_combined.py
+   Lineage derivations of the same upstream (declared in-file via the
+   mamba-lineage bracket markers):
+     python/trajdl/algorithms/trajmamba/mamba2_core.py
+     python/trajdl/algorithms/trajmamba/mamba_block.py
 
 2. UniTraj (https://github.com/Yasoz/UniTraj)
    Copyright (c) the UniTraj authors.
@@ -55,12 +59,30 @@ corresponding TrajDL file(s) are listed, per Apache License 2.0 section
 
 5. Attribution-only references (no code copied; courtesy listing,
    no license obligation triggered):
+   - BLUE   (https://github.com/slzhou-xy/BLUE) -- semantics-aligned
+     reimplementation; the upstream reference publishes no license, so no code
+     is copied (in-file provenance declarations + zero verbatim overlap):
+     python/trajdl/algorithms/blue/model.py
+     python/trajdl/algorithms/blue/embedding.py
    - CTLE   (https://github.com/Logan-Lin/CTLE, MIT)  -- semantics aligned
    - GMVSAE (https://github.com/liuyiding1993/ICDE2020_GMVSAE) -- reimpl
    - t2vec  (https://github.com/boathit/t2vec) -- protocol reimplementation
    - TrjSR  (https://github.com/C-Harlin/trjsr) -- reimpl
+   - TransferTraj (https://github.com/wtl52656/TransferTraj) -- semantics-
+     aligned reimplementation; the upstream reference publishes no license, so
+     no code is copied (in-file provenance declarations + zero verbatim
+     overlap):
+     python/trajdl/algorithms/transfertraj/model.py
+     python/trajdl/algorithms/transfertraj/layers.py
+     python/trajdl/utils/geo.py
+     python/trajdl/datasets/modules/transfertraj.py
    - TULER  (https://github.com/gcooq/TUL) -- reimpl
    - UniTE  (https://github.com/Logan-Lin/UniTE, GPL-3.0) -- evaluation
      protocol reference only; NO code copied (GPL red line enforced)
-   - MoCo   (https://github.com/facebookresearch/moco) -- reimpl with
-     attribution in python/trajdl/algorithms/trajcl/moco.py
+   - MoCo   (https://github.com/facebookresearch/moco, MIT since 2023-01-18,
+     CC-BY-NC 4.0 before -- never Apache-2.0) -- semantics-aligned
+     reimplementation of the MoCo framework as used by TrajCL
+     (https://github.com/changyanchuan/TrajCL); the TrajCL reference publishes
+     no license, so no code is copied (in-file provenance declaration + zero
+     verbatim overlap):
+     python/trajdl/algorithms/trajcl/moco.py

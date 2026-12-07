@@ -1,3 +1,4 @@
+# NOTE: these workflows only run when the repository is mirrored to GitHub.
 name: Build Latest Docs
 
 on:
@@ -36,11 +37,18 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-        python -m pip install "dist/trajdl-0.1.0-cp312-cp312-linux_x86_64.whl[docs]"
+        # Version-agnostic glob: never hardcode the release version in the wheel name.
+        PYTHON_VERSION=${{ matrix.python-version }}
+        PYTHON_VERSION_NO_DOT="${PYTHON_VERSION/./}"
+        WHL=$(ls dist/trajdl-*cp${PYTHON_VERSION_NO_DOT}*.whl | head -1)
+        python -m pip install "${WHL}"
+        # Wheels cannot carry PEP 735 dependency groups; install docs tooling via uv from pyproject.toml.
+        python -m pip install uv
+        uv pip install --system --group docs
 
     - name: Cache datasets
       id: cache-datasets
-      uses: actions/cache@v3
+      uses: actions/cache@v4
       with:
         path: ~/.cache/trajdl
         key: trajdl-cache-datasets
@@ -54,7 +62,7 @@ jobs:
       run: echo "branch=${GITHUB_REF#refs/heads/}" >> $GITHUB_OUTPUT
 
     - name: Checkout documentation repository
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
       with:
         repository: Spatial-Temporal-Data-Mining/TrajDL-docs
         token: ${{ secrets.PAT_FOR_DOCS }}
