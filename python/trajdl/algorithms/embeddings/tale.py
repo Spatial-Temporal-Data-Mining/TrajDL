@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Provenance: MIT faithful port of TALE (https://github.com/Logan-Lin/TALE),
+# upstream faces ``embed/w2v.py`` + ``embed/tale.py``; registered in NOTICE.
+
 """TALE: Pre-training Time-aware Location Embeddings from Spatial-Temporal
 Trajectories (TKDE 2021).
 
@@ -29,8 +32,11 @@ that look surprising are baseline behavior and must not be "fixed":
 
 import itertools
 import math
+import pickle
+import warnings
 from collections import Counter
-from typing import Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import torch
@@ -169,7 +175,10 @@ class HuffmanTree:
                     if node_list[i2].frequency < node_list[i1].frequency:
                         i1, i2 = i2, i1
             father_node = self._merge_node(node_list[i1], node_list[i2])
-            assert not i1 == i2
+            assert not i1 == i2, (
+                f"the two least-frequent nodes must be distinct, got "
+                f"i1={i1}, i2={i2}"
+            )
             if i1 < i2:
                 node_list.pop(i2)
                 node_list.pop(i1)
@@ -223,14 +232,69 @@ class _SlotTreeView:
         self.id2neg = id2neg
 
 
+def _flat_with_offsets(
+    segments: List[np.ndarray],
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Flatten row segments into one int64 buffer plus row offsets (n + 1)."""
+    lengths = np.fromiter(
+        (seg.shape[0] for seg in segments), dtype=np.int64, count=len(segments)
+    )
+    offsets = np.zeros(lengths.shape[0] + 1, dtype=np.int64)
+    np.cumsum(lengths, out=offsets[1:])
+    if segments:
+        flat = np.concatenate(segments)
+    else:
+        flat = np.zeros(0, dtype=np.int64)
+    return flat, offsets
+
+
+#: Content tag of the open slice-forest container written by
+#: :meth:`SliceHuffmanForest.save` (a ``np.savez`` zip of plain numpy
+#: arrays; readable by any numpy install, never executes object code).
+FOREST_FORMAT = "trajdl_slice_forest"
+
+#: Schema version string carried by that container.
+FOREST_SCHEMA_VERSION = "1"
+
+#: The three scalar state members, saved as 0-d ``int64`` arrays.
+FOREST_SCALAR_MEMBERS: Tuple[str, ...] = (
+    "num_slots",
+    "num_inner_nodes",
+    "max_poi_id",
+)
+
+#: Frozen dtype/ndim manifest of the CSR array members (row bounds +
+#: values); :meth:`SliceHuffmanForest.load` validates every member against
+#: it before rebuilding the forest.
+FOREST_ARRAY_MEMBERS: Dict[str, Tuple[str, int]] = {
+    "slot_offset": ("int64", 1),
+    "tree_poi_start": ("int64", 1),
+    "tree_poi_flat": ("int64", 1),
+    "pos_start": ("int64", 1),
+    "pos_flat": ("int64", 1),
+    "neg_start": ("int64", 1),
+    "neg_flat": ("int64", 1),
+    "visit_slice_start": ("int64", 1),
+    "visit_slice_flat": ("int64", 1),
+    "visit_prop_flat": ("float64", 1),
+    "seen_minute_start": ("int64", 1),
+    "seen_minute_flat": ("int64", 1),
+}
+
+#: First bytes of a zip container — np.savez output sniffed
+#: extension-agnostically by :meth:`SliceHuffmanForest.load`.
+_ZIP_MAGIC = b"PK\x03\x04"
+
+
 class SliceHuffmanForest:
     """
     One Huffman tree per discrete time slot, with cross-slot inner node id
     offsets. Array-backed: built by the Rust core
     ``trajdl_rust.build_tale_huffman_forest`` (rayon-parallel) and
     bit-identical to :class:`SliceHuffmanForestReference` (locked by parity
-    fixtures). State is flat CSR arrays, so pickling carries arrays only —
-    no per-node Python objects.
+    fixtures). State is flat CSR arrays, so :meth:`save` persists them in an
+    open ``np.savez`` container (no per-node Python objects, no pickle; see
+    :meth:`load`).
 
     Public API matches the reference implementation (``lookup`` /
     ``gen_path_pairs`` / ``num_slots`` / ``num_inner_nodes``). The reference's
@@ -314,19 +378,26 @@ class SliceHuffmanForest:
 
     def lookup(
         self, poi_id: int, minute: int
-    ) -> Tuple[List[List[int]], List[List[int]], List[int], List[float]]:
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """
         Look up the Huffman paths of a visit in all its time slots.
 
+        Hot path: the per-slot paths are delivered as one flat int64 buffer
+        plus row offsets instead of ``List[List[int]]`` — row ``k`` (slot
+        index ``k``) of the positive
+        paths is ``pos_flat[pos_offsets[k] : pos_offsets[k + 1]]``; consumers
+        (``gen_path_pairs`` → ``TALEPairTable``) stay in numpy end to end.
+
         Returns
         -------
-        pos_paths : List[List[int]]
-            For every slot: inner node ids where the huffman code is 1
-            (offset-adjusted, global ids starting from 1).
-        neg_paths : List[List[int]]
-            For every slot: inner node ids where the huffman code is 0.
-        slices : List[int]
-        props : List[float]
+        pos_flat, pos_offsets : np.ndarray
+            Concatenated inner-node ids where the huffman code is 1
+            (offset-adjusted, global ids starting from 1) and the per-slot
+            row offsets (length = number of slots + 1).
+        neg_flat, neg_offsets : np.ndarray
+            Same for the inner-node ids where the huffman code is 0.
+        slices : np.ndarray
+        props : np.ndarray
         """
         if not self.contains(poi_id, minute):
             raise KeyError((poi_id, minute))
@@ -337,15 +408,17 @@ class SliceHuffmanForest:
         s1 = int(self._visit_slice_start[vrow + 1])
         slices = self._visit_slice_flat[s0:s1]
         props = self._visit_prop_flat[s0:s1]
-        pos_paths, neg_paths = [], []
-        for s in slices.tolist():
-            row = self._poi_row(s, poi_id)
-            off = int(self._slot_offset[s])
+        pos_segments, neg_segments = [], []
+        for s in slices:
+            row = self._poi_row(int(s), poi_id)
+            off = int(self._slot_offset[int(s)])
             ps, pe = int(self._pos_start[row]), int(self._pos_start[row + 1])
             ns, ne = int(self._neg_start[row]), int(self._neg_start[row + 1])
-            pos_paths.append((self._pos_flat[ps:pe] + off).tolist())
-            neg_paths.append((self._neg_flat[ns:ne] + off).tolist())
-        return pos_paths, neg_paths, slices.tolist(), props.tolist()
+            pos_segments.append(self._pos_flat[ps:pe] + off)
+            neg_segments.append(self._neg_flat[ns:ne] + off)
+        pos_flat, pos_offsets = _flat_with_offsets(pos_segments)
+        neg_flat, neg_offsets = _flat_with_offsets(neg_segments)
+        return pos_flat, pos_offsets, neg_flat, neg_offsets, slices, props
 
     def gen_path_pairs(
         self,
@@ -359,25 +432,39 @@ class SliceHuffmanForest:
         Generate (context, huffman paths, slots, props) pairs with a sliding
         window over every sentence; identical semantics to the reference
         (rows, ordering and skip_missing behavior).
+
+        Each row is ``[context, pos_flat, pos_offsets, neg_flat, neg_offsets,
+        slices, props]`` — the flat+offsets :meth:`lookup` outlet joined with
+        the window context (C12: no per-slot Python lists on the production
+        path).
         """
         path_pairs = []
         for sentence, timestamp in zip(sentences, timestamps):
+            is_ndarray = isinstance(sentence, np.ndarray)
             for i in range(len(sentence) - (2 * window_size + 1) + 1):
                 target = sentence[i + window_size]
                 minute = math.floor(timestamp[i + window_size] % (24 * 60 * 60) / 60)
                 if skip_missing and not self.contains(target, minute):
                     continue
-                pos_paths, neg_paths, slices, props = self.lookup(target, minute)
-                context = (
-                    sentence[i : i + window_size]
-                    + sentence[i + window_size + 1 : i + 2 * window_size + 1]
-                )
-                if indi_context:
-                    path_pairs += [
-                        [[c], pos_paths, neg_paths, slices, props] for c in context
-                    ]
+                paths = self.lookup(target, minute)
+                if is_ndarray:
+                    # numpy rows (flat+offsets views from the batch encoder):
+                    # concatenate, since ndarray + is elementwise addition.
+                    context = np.concatenate(
+                        (
+                            sentence[i : i + window_size],
+                            sentence[i + window_size + 1 : i + 2 * window_size + 1],
+                        )
+                    )
                 else:
-                    path_pairs.append([context, pos_paths, neg_paths, slices, props])
+                    context = (
+                        sentence[i : i + window_size]
+                        + sentence[i + window_size + 1 : i + 2 * window_size + 1]
+                    )
+                if indi_context:
+                    path_pairs += [[[c], *paths] for c in context]
+                else:
+                    path_pairs.append([context, *paths])
         return path_pairs
 
     def max_pos_path_width(self) -> int:
@@ -391,6 +478,159 @@ class SliceHuffmanForest:
         if self._neg_start.shape[0] <= 1:
             return 0
         return int(np.diff(self._neg_start).max())
+
+    # ── 持久化：开放 npz 容器（save/load），legacy pickle 仅显式 opt-in ──
+
+    def save(self, path: Union[str, Path]) -> None:
+        """Persist the forest as an open ``np.savez`` container.
+
+        The container holds the full state as plain numpy arrays plus two
+        string members (``format`` = ``"trajdl_slice_forest"``,
+        ``schema_version``): the three scalars as 0-d ``int64``, the CSR
+        arrays under the dtype/ndim manifest ``FOREST_ARRAY_MEMBERS``.  The
+        file is readable by :func:`numpy.load` with ``allow_pickle=False``
+        and never executes object code; ``.npz`` is the conventional
+        suffix (the writer never rewrites the given path).
+        """
+        members = {
+            "format": np.array(FOREST_FORMAT),
+            "schema_version": np.array(FOREST_SCHEMA_VERSION),
+        }
+        for name in FOREST_SCALAR_MEMBERS:
+            members[name] = np.int64(getattr(self, "_" + name))
+        for name, (dtype, _ndim) in FOREST_ARRAY_MEMBERS.items():
+            members[name] = np.ascontiguousarray(
+                getattr(self, "_" + name), dtype=np.dtype(dtype)
+            )
+        # Write through a file handle so np.savez cannot append its own
+        # ".npz" to the caller-chosen path (content sniffing, not the
+        # extension, decides how load() parses the file).
+        with open(path, "wb") as f:
+            np.savez(f, **members)
+
+    @classmethod
+    def load(
+        cls,
+        path: Union[str, Path],
+        allow_legacy_pickle_forest: bool = False,
+    ) -> "SliceHuffmanForest":
+        """Load a forest persisted by :meth:`save`.
+
+        Content sniffing routes by the leading bytes: a zip container
+        (``PK\\x03\\x04``, i.e. the npz written by :meth:`save`) is loaded
+        with ``allow_pickle=False`` and every member validated against the
+        frozen manifest.  Anything else is a legacy pickle forest: refused
+        by default, because unpickling executes arbitrary code from the
+        file; ``allow_legacy_pickle_forest=True`` opts in explicitly for a
+        forest from a trusted source (emits :class:`DeprecationWarning`,
+        and the unpickled object is type-checked).
+
+        Parameters
+        ----------
+        path : str or Path
+            Forest file written by :meth:`save` (or a legacy pickle under
+            the opt-in flag).
+        allow_legacy_pickle_forest : bool, optional
+            Explicit trust flag for legacy pickle forests, by default
+            False (refused).
+
+        Returns
+        -------
+        SliceHuffmanForest
+
+        Raises
+        ------
+        ValueError
+            If the npz container deviates from the manifest (unknown or
+            missing members, wrong format tag or schema version, wrong
+            dtype/ndim), or the opted-in legacy pickle does not hold a
+            :class:`SliceHuffmanForest`.
+        """
+        origin = str(path)
+        with open(path, "rb") as f:
+            head = f.read(4)
+        if head[:4] == _ZIP_MAGIC:
+            return cls._load_npz(path, origin)
+        if not allow_legacy_pickle_forest:
+            raise ValueError(
+                f"{origin}: not a trajdl slice-forest container; loading a "
+                "legacy pickle forest is refused by default because "
+                "unpickling executes arbitrary code embedded in the file "
+                "(remote code execution risk). Re-save the forest with "
+                "SliceHuffmanForest.save() to produce the open npz format, "
+                "or pass allow_legacy_pickle_forest=True only for forests "
+                "from a trusted source"
+            )
+        warnings.warn(
+            f"loading {origin} via the legacy pickle format executes "
+            "arbitrary code from the file and is deprecated; re-save the "
+            "forest with SliceHuffmanForest.save() to produce the open npz "
+            "format",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        with open(path, "rb") as f:
+            try:
+                forest = pickle.load(f)
+            except Exception as exc:  # noqa: BLE001 - re-raised as a clear ValueError
+                raise ValueError(
+                    f"{origin}: neither a trajdl slice-forest container nor "
+                    f"a readable legacy pickle file: {exc}"
+                ) from exc
+        if not isinstance(forest, cls):
+            raise ValueError(
+                f"{origin}: legacy pickle does not hold a "
+                f"SliceHuffmanForest (got {type(forest).__name__})"
+            )
+        return forest
+
+    @classmethod
+    def _load_npz(cls, path: Union[str, Path], origin: str) -> "SliceHuffmanForest":
+        """Read and manifest-validate one npz container written by :meth:`save`."""
+        expected = {"format", "schema_version", *FOREST_SCALAR_MEMBERS}
+        expected.update(FOREST_ARRAY_MEMBERS)
+        with np.load(path, allow_pickle=False) as archive:
+            present = set(archive.files)
+            missing = sorted(expected - present)
+            extra = sorted(present - expected)
+            if missing or extra:
+                raise ValueError(
+                    f"{origin}: slice-forest container members deviate from "
+                    f"the manifest (missing={missing}, unexpected={extra})"
+                )
+            fmt = str(archive["format"][()])
+            if fmt != FOREST_FORMAT:
+                raise ValueError(
+                    f"{origin}: not a trajdl slice-forest container "
+                    f"(format tag {fmt!r}, expected {FOREST_FORMAT!r})"
+                )
+            version = str(archive["schema_version"][()])
+            if version != FOREST_SCHEMA_VERSION:
+                raise ValueError(
+                    f"{origin}: unsupported slice-forest schema version "
+                    f"{version!r}, this trajdl version reads "
+                    f"{FOREST_SCHEMA_VERSION!r}; upgrade trajdl"
+                )
+            forest = cls.__new__(cls)
+            for name in FOREST_SCALAR_MEMBERS:
+                arr = archive[name]
+                if arr.ndim != 0 or arr.dtype.kind not in "iu":
+                    raise ValueError(
+                        f"{origin}: slice-forest scalar {name!r} must be a "
+                        f"0-d integer array (got ndim={arr.ndim}, "
+                        f"dtype={arr.dtype})"
+                    )
+                setattr(forest, "_" + name, int(arr))
+            for name, (dtype, ndim) in FOREST_ARRAY_MEMBERS.items():
+                arr = archive[name]
+                if arr.dtype != np.dtype(dtype) or arr.ndim != ndim:
+                    raise ValueError(
+                        f"{origin}: slice-forest array {name!r} must be "
+                        f"{dtype} with ndim={ndim} (got dtype={arr.dtype}, "
+                        f"ndim={arr.ndim})"
+                    )
+                setattr(forest, "_" + name, arr)
+        return forest
 
     # ── 结构视图：parity 契约面（黄金 fixture / 结构测试），热路径勿用 ──
 
@@ -529,6 +769,10 @@ class SliceHuffmanForestReference:
         visit = (poi_id, minute)
         slices = self.visit2slice[visit]
         props = self.visit2prop[visit]
+        # C12 keep-set: this oracle's List[List[int]] outlet IS the parity
+        # contract (bit-identical author port; callers are py_tests parity
+        # only, zero product/training-path callers), so the .tolist() below
+        # is the delivered shape, not hot-loop residue — do not convert.
         pos_paths = [
             (
                 np.array(self.slice2tree[s].id2pos[poi_id]) + self.slice2offset[s]
@@ -597,7 +841,8 @@ class TaleEmbedding(BaseTokenEmbeddingLayer):
         Built offline (see ``SliceHuffmanForest``); required for pre-training.
         Pass ``None`` for downstream finetune/eval, which only use the static
         ``token_emb`` lookup — this skips the aux parameters entirely so the
-        (potentially large) forest pickle never needs to be loaded.
+        (potentially large) persisted forest container never needs to be
+        loaded.
     """
 
     def __init__(

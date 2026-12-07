@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import logging
 import os
-import pickle
 from typing import ClassVar, Optional, Tuple, Union
 
 import torch
@@ -25,6 +25,8 @@ from ..tokenizers import AbstractTokenizer
 from ..utils import find_best_checkpoint, load_tokenizer
 from .embeddings.tale import SliceHuffmanForest, TaleEmbedding
 from .framework import PretrainTrainFramework
+
+logger = logging.getLogger(__name__)
 
 
 class TaleTrainingFramework(PretrainTrainFramework):
@@ -43,10 +45,12 @@ class TaleTrainingFramework(PretrainTrainFramework):
         Path of the tokenizer or a tokenizer instance.
     embedding_dim : int
     forest_path : str, optional
-        Path to the pickled ``SliceHuffmanForest`` built by the offline
-        preprocessing step. Only loaded in ``pretrain`` mode; the downstream
-        ``train`` mode uses the static token lookup exclusively and never
-        touches the forest, so finetune/eval can run without ``forest.pkl``.
+        Path to the persisted ``SliceHuffmanForest`` built by the offline
+        preprocessing step (open npz container written by
+        ``SliceHuffmanForest.save()``). Only loaded in ``pretrain`` mode;
+        the downstream ``train`` mode uses the static token lookup
+        exclusively and never touches the forest, so finetune/eval can run
+        without the forest file.
     mode : str, optional
         "pretrain" or "train".
     predictor : Optional[nn.Module], optional
@@ -70,6 +74,13 @@ class TaleTrainingFramework(PretrainTrainFramework):
         (only the ``embed=fc`` trainable baseline learns it jointly).
         By default False, which keeps the previous TrajDL behavior of
         finetuning the embedding jointly.
+    allow_legacy_pickle_forest : bool, optional
+        Explicit trust flag for reading a legacy pickled forest in
+        "pretrain" mode. Off by default: unpickling a forest file executes
+        arbitrary code from the file, so pickle forests are refused with a
+        descriptive error; set True only for a forest from a trusted
+        source (loads it with a :class:`DeprecationWarning`). The open
+        replacement is ``SliceHuffmanForest.save()`` (npz container).
     """
 
     path_params: ClassVar[tuple[str, ...]] = (
@@ -90,6 +101,7 @@ class TaleTrainingFramework(PretrainTrainFramework):
         optimizer_type: str = "adam",
         learning_rate: float = 1e-3,
         freeze_embedding: bool = False,
+        allow_legacy_pickle_forest: bool = False,
     ):
         super().__init__(
             mode=mode, optimizer_type=optimizer_type, learning_rate=learning_rate
@@ -101,8 +113,10 @@ class TaleTrainingFramework(PretrainTrainFramework):
         if self.mode == Mode.PRETRAIN:
             if forest_path is None:
                 raise ValueError("forest_path is required in 'pretrain' mode")
-            with open(forest_path, "rb") as f:
-                forest: SliceHuffmanForest = pickle.load(f)
+            forest: SliceHuffmanForest = SliceHuffmanForest.load(
+                forest_path,
+                allow_legacy_pickle_forest=allow_legacy_pickle_forest,
+            )
 
         self.tale_emb = TaleEmbedding(
             tokenizer=tokenizer, embedding_dim=embedding_dim, forest=forest
@@ -146,7 +160,7 @@ class TaleTrainingFramework(PretrainTrainFramework):
         if self.mode == Mode.TRAIN:
             ckpt_filename = find_best_checkpoint(ckpt_folder, is_maximizing=False)
             ckpt_path = os.path.join(ckpt_folder, ckpt_filename)
-            print(f"load tale_emb.token_emb weights from {ckpt_path}")
+            logger.info(f"load tale_emb.token_emb weights from {ckpt_path}")
             # torch>=2.6 默认 weights_only=True，无法反序列化 Lightning ckpt
             checkpoint = torch.load(ckpt_path, map_location="cpu", weights_only=False)
             token_emb_state = {
@@ -156,6 +170,7 @@ class TaleTrainingFramework(PretrainTrainFramework):
             }
             self.tale_emb.token_emb.load_state_dict(token_emb_state)
 
+    @torch.no_grad()
     def forward(self, sample: NextLocPredSample) -> torch.Tensor:
         """Downstream inference: next-location logits from the injected predictor."""
         if self.mode != Mode.TRAIN or self.predictor is None:
