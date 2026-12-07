@@ -103,6 +103,12 @@ class T2VECPairDataset(Dataset):
         ``T2VECSampler`` through ``BatchSampler`` with ``batch_size=1``,
         which wraps each yielded array in a one-element list).
         """
+        # Named raw fast path: same idiom as
+        # ``BaseArrowDataset.__getitems__`` — the all-int check is the
+        # container validation for the flat branch; non-integer elements
+        # are the sampler's nested numpy index arrays and take the
+        # flatten branch. Rows are then read through the typed single-row
+        # ``__getitem__`` (feature-column access is by name).
         if all(isinstance(tmp, (int, np.integer)) for tmp in indices):
             new_indices = indices
         else:

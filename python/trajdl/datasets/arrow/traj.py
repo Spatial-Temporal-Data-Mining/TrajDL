@@ -13,11 +13,12 @@
 # limitations under the License.
 
 
+import numpy as np
 import pyarrow as pa
 
 from ... import CoordinateSystem
 from ...common.enum import ArrowColName, SeqType
-from .abstract import BaseArrowDataset, check_columns_exist
+from .abstract import BaseArrowDataset, check_columns_exist, points_column
 from .schema import TRAJ_ARROW_SCHEMA
 
 # Type ids of Arrow floating-point types accepted as coordinate values
@@ -40,8 +41,39 @@ class TrajectoryDataset(BaseArrowDataset):
             Variable length argument list for the superclass initializer.
         **kwargs : dict
             Arbitrary keyword arguments for the superclass initializer.
+            ``coord_system`` is mandatory (see ``_check_coord_system``):
+            coordinate values carry no coordinate-system information, so
+            a missing or ``None`` value raises instead of defaulting.
         """
         super().__init__(*args, **kwargs)
+
+    @classmethod
+    def _check_coord_system(
+        cls, coord_system: CoordinateSystem | None
+    ) -> CoordinateSystem:
+        """Require an explicit coordinate system at construction (C4).
+
+        ``None`` means "not declared", and a raw coordinate table carries no
+        coordinate-system information, so silently defaulting would mislabel
+        the data. The accepted values are ``CoordinateSystem.Wgs84`` and
+        ``CoordinateSystem.WebMercator``.
+
+        Raises
+        ------
+        ValueError
+            If ``coord_system`` is ``None``.
+        """
+        if coord_system is None:
+            raise ValueError(
+                "TrajectoryDataset requires an explicit coord_system: "
+                "coordinate values carry no coordinate-system information "
+                "and a missing value would silently mislabel the dataset. "
+                "Pass coord_system=CoordinateSystem.Wgs84 (or "
+                "CoordinateSystem.WebMercator) here, or construct from "
+                "Trajectory objects via init_from_seqs, which carry their "
+                "own coordinate system."
+            )
+        return coord_system
 
     def check_table(self, table: pa.Table) -> None:
         """
@@ -83,6 +115,79 @@ class TrajectoryDataset(BaseArrowDataset):
                 "column: a list of 2D coordinate pairs "
                 f"(FixedSizeList<float, 2>), got {seq_type}."
             )
+
+    @classmethod
+    def init_from_points(
+        cls,
+        points: pa.Table,
+        *,
+        seq_key: str,
+        x: str,
+        y: str,
+        coord_system: CoordinateSystem,
+        ts: str | None = None,
+        entity_id: str | None = None,
+    ) -> "TrajectoryDataset":
+        """
+        Build a dataset from a long points table, one trajectory per group.
+
+        ``points`` holds one row per point and must already be grouped
+        contiguously by ``seq_key``, with the row order inside each group
+        being the point order. Fully vectorized (no per-point / per-group
+        Python loops).
+
+        Parameters
+        ----------
+        points : pa.Table
+            Long points table.
+        seq_key : str
+            Column identifying the trajectory each point belongs to.
+        x, y : str
+            Coordinate columns, cast to float64.
+        coord_system : CoordinateSystem
+            Coordinate system the ``x`` / ``y`` values are expressed in;
+            values are stored as-is, never reprojected.
+        ts : str, optional
+            Point timestamp column: integer epoch seconds (kept as-is) or a
+            ``timestamp`` column of any unit (floored to whole seconds).
+            ``None`` leaves ``ts_seq`` / ``start_ts`` null.
+        entity_id : str, optional
+            Column whose first value in each group, cast to string, becomes
+            the row's ``entity_id``. ``None`` leaves it null.
+
+        Returns
+        -------
+        TrajectoryDataset
+            Rows in first-appearance order of ``seq_key``; ``start_ts`` is
+            the first timestamp of each group. The schema is always
+            ``TRAJ_ARROW_SCHEMA``.
+
+        Raises
+        ------
+        ValueError
+            If a named column is missing; if ``seq_key`` / ``x`` / ``y`` /
+            ``ts`` contain nulls; if ``ts`` is neither integer nor
+            timestamp; or if ``points`` is not grouped contiguously by
+            ``seq_key``.
+        """
+        check_columns_exist(
+            points, [c for c in (seq_key, x, y, ts, entity_id) if c is not None]
+        )
+        xs = points_column(points, x).cast(pa.float64())
+        ys = points_column(points, y).cast(pa.float64())
+        # Interleave into the flat (x0, y0, x1, y1, ...) coordinate buffer.
+        flat = np.column_stack(
+            [xs.to_numpy(zero_copy_only=False), ys.to_numpy(zero_copy_only=False)]
+        ).reshape(-1)
+        coords = pa.FixedSizeListArray.from_arrays(pa.array(flat, pa.float64()), 2)
+        return cls._init_from_grouped_points(
+            points,
+            seq_key=seq_key,
+            point_values=coords,
+            ts=ts,
+            entity_id=entity_id,
+            coord_system=coord_system,
+        )
 
     @classmethod
     def schema(cls) -> pa.lib.Schema:
@@ -148,7 +253,13 @@ class TrajectoryDataset(BaseArrowDataset):
         This method does NOT convert feature_table. If the feature_table contains
         coordinate-dependent features, they may become inconsistent after conversion.
         """
-        # TODO, 优化性能
+        # Known limitation: when the data is not yet in Web Mercator, the
+        # conversion below is a full rebuild: one coordinate transform per
+        # trajectory plus a fresh core table via init_from_seqs -- O(total
+        # points) time and a second full copy of the point data in memory.
+        # Accepted because CRS conversion is a one-shot preprocessing step;
+        # data already in the target system short-circuits below without any
+        # point-data copy.
         if self._coord_system == CoordinateSystem.WebMercator:
             return TrajectoryDataset(
                 table=self.core_table,
@@ -179,7 +290,13 @@ class TrajectoryDataset(BaseArrowDataset):
         This method does NOT convert feature_table. If the feature_table contains
         coordinate-dependent features, they may become inconsistent after conversion.
         """
-        # TODO, 优化性能
+        # Known limitation: when the data is not yet in WGS84, the
+        # conversion below is a full rebuild: one coordinate transform per
+        # trajectory plus a fresh core table via init_from_seqs -- O(total
+        # points) time and a second full copy of the point data in memory.
+        # Accepted because CRS conversion is a one-shot preprocessing step;
+        # data already in the target system short-circuits below without any
+        # point-data copy.
         if self._coord_system == CoordinateSystem.Wgs84:
             return TrajectoryDataset(
                 table=self.core_table,

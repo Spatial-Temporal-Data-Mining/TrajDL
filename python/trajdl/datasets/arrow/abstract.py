@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import logging
 import os
 import uuid
 import warnings
@@ -22,9 +23,8 @@ from typing import Any, Dict, Generator, Iterable, List, Tuple, Union
 
 import numpy as np
 import orjson
-import pandas as pd
-import polars as pl
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from tqdm.contrib import tenumerate
 
@@ -38,18 +38,37 @@ CORE_TABLE_FILENAME = "core_table.parquet"
 FEATURE_TABLE_FILENAME = "feature_table.parquet"
 META_FILENAME = "meta.json"
 
+logger = logging.getLogger(__name__)
 
-def df_to_arrow(table: pa.Table | pd.DataFrame | pl.DataFrame) -> pa.Table:
-    if isinstance(table, pl.DataFrame):
-        return table.to_arrow()
-    elif isinstance(table, pd.DataFrame):
-        return pa.Table.from_pandas(table)
-    elif isinstance(table, pa.Table):
+
+def df_to_arrow(table: pa.Table) -> pa.Table:
+    """Convert an accepted table form into a pyarrow.Table.
+
+    This is the single raw-table funnel of the Arrow dataset surface:
+    ``init_from_table`` (both Arrow datasets and the DataModule family) and
+    ``set_feature_table`` all route their non-dataset inputs through here,
+    so the accepted set ``{'pyarrow.Table'}`` — the contract's one coherent
+    table shape set (data-boundary contract C1, narrowed by the polars-free
+    runtime ruling 13: the polars arm was deleted, ``pa.table(...)`` /
+    ``pyarrow.parquet.read_table`` is the documented migration path) — is
+    enforced identically at every entry point.
+
+    Parameters
+    ----------
+    table : pa.Table
+        The input table; pyarrow is the only supported form (the polars
+        input arm was removed by the polars-free runtime ruling — convert
+        with pyarrow before entering).
+
+    Raises
+    ------
+    ValueError
+        If ``table`` is not a pyarrow.Table.
+    """
+    if isinstance(table, pa.Table):
         return table
     else:
-        raise ValueError(
-            "`table` should be an instance of {'pyarrow.Table', 'polars.DataFrame', 'pandas.DataFrame'}"
-        )
+        raise ValueError("`table` should be an instance of {'pyarrow.Table'}")
 
 
 def check_columns_exist(table: pa.Table, required_columns: Iterable[str]) -> None:
@@ -79,6 +98,77 @@ def check_columns_exist(table: pa.Table, required_columns: Iterable[str]) -> Non
         )
 
 
+def points_column(points: pa.Table, name: str, allow_nulls: bool = False) -> pa.Array:
+    """Return column ``name`` of a points table as a single contiguous Array.
+
+    Raises
+    ------
+    ValueError
+        If ``allow_nulls`` is False and the column contains nulls.
+    """
+    arr = points.column(name).combine_chunks()
+    if not allow_nulls and arr.null_count:
+        raise ValueError(f"Column '{name}' must not contain nulls.")
+    return arr
+
+
+def _epoch_seconds(arr: pa.Array, name: str) -> pa.Array:
+    """Convert a timestamp column to int64 epoch seconds.
+
+    Integer columns are taken as epoch seconds as-is; ``timestamp`` columns
+    of any unit / timezone are floored (not truncated toward zero, so
+    pre-1970 sub-second values round down) to whole seconds.
+    """
+    if pa.types.is_integer(arr.type):
+        return arr.cast(pa.int64())
+    if pa.types.is_timestamp(arr.type):
+        # Drop the timezone first: Arrow stores UTC values, so this is a
+        # metadata-only cast and the flooring below happens in UTC.
+        arr = arr.cast(pa.timestamp(arr.type.unit))
+        if arr.type.unit != "s":
+            arr = pc.floor_temporal(arr, unit="second").cast(pa.timestamp("s"))
+        return arr.cast(pa.int64())
+    raise ValueError(
+        f"Column '{name}' must be an integer (epoch seconds) or timestamp "
+        f"column, got {arr.type}."
+    )
+
+
+def _group_contiguous_runs(key: pa.Array) -> Tuple[pa.Array, pa.Array]:
+    """Locate the runs of a key column grouped contiguously.
+
+    Parameters
+    ----------
+    key : pa.Array
+        Null-free key column; equal keys must be adjacent.
+
+    Returns
+    -------
+    offsets : pa.Array
+        int64, length ``n_groups + 1``: group ``i`` spans
+        ``[offsets[i], offsets[i + 1])``.
+    first_idx : pa.Array
+        int64, length ``n_groups``: index of each group's first row, in
+        first-appearance order.
+
+    Raises
+    ------
+    ValueError
+        If a key value occurs in more than one run (not contiguous).
+    """
+    n = len(key)
+    first_idx = pa.array([], pa.int64())
+    if n:
+        changed = pc.not_equal(key.slice(1), key.slice(0, n - 1))
+        run_starts = pc.add(pc.indices_nonzero(changed), 1).cast(pa.int64())
+        first_idx = pa.concat_arrays([pa.array([0], pa.int64()), run_starts])
+    # One aggregate scalar per call (not per row).
+    if len(first_idx) != pc.count_distinct(key).as_py():
+        raise ValueError("points must be grouped contiguously by seq_key")
+    offsets = pa.concat_arrays([first_idx, pa.array([n], pa.int64())])
+    return offsets, first_idx
+
+
 def _coord_system_name(coord_system: CoordinateSystem | None) -> str | None:
     """Return the meta.json sidecar name of a coordinate system.
 
@@ -97,6 +187,26 @@ def _coord_system_from_name(name: str | None) -> CoordinateSystem | None:
     if name is None:
         return None
     return getattr(CoordinateSystem, name)
+
+
+def _check_sidecar_coord(
+    cls, coord_system: CoordinateSystem | None, sidecar: str
+) -> None:
+    """Turn the construction gate's rejection of a sidecar-parsed coord into
+    cache guidance: a persisted meta.json declares the coordinate system, and
+    the only repair for a sidecar that violates the class policy is to
+    regenerate the cache — a constructor argument is not reachable here.
+    """
+    try:
+        cls._check_coord_system(coord_system)
+    except ValueError as exc:
+        raise ValueError(
+            f"{sidecar} declares coord_system="
+            f"{_coord_system_name(coord_system)!r}, which {cls.__name__} does "
+            "not accept: the coordinate system is decided at construction and "
+            "read from this sidecar on load. Regenerate the cache (save/share) "
+            "with the current TrajDL version."
+        ) from exc
 
 
 def _meta_payload(coord_system: CoordinateSystem | None) -> dict:
@@ -128,29 +238,75 @@ class BaseArrowDataset(ABC):
         unsafe : bool, optional
             If set to True, the correctness of the input table will not be checked.
         coord_system : CoordinateSystem, optional
-            The coordinate system of the trajectory data. Default is None.
+            The coordinate system of the trajectory data. Mandatory (checked
+            by ``_check_coord_system``) for datasets that carry coordinates;
+            ``None`` (checked by ``_check_coord_system``) for datasets that
+            carry no coordinate semantics.
 
         Raises
         ------
         ValueError
             If unsafe is False and the table fails the validation check.
+        ValueError
+            If ``coord_system`` violates the subclass's coordinate policy.
         """
         super().__init__()
+        self._coord_system = self._check_coord_system(coord_system)
         if not unsafe:
             self.check_table(table)
         self.core_table = table
         self.feature_table = None
-        self._coord_system = coord_system
+
+    @classmethod
+    @abstractmethod
+    def _check_coord_system(
+        cls, coord_system: CoordinateSystem | None
+    ) -> CoordinateSystem | None:
+        """Enforce the subclass's coordinate-system construction policy.
+
+        Called by ``__init__`` before anything else, so every construction
+        path (direct construction, ``init_from_arrow``, ``init_from_table``,
+        ``init_from_seqs``, ``load``, ``load_from_shm``, row slicing) funnels
+        through the same gate. The coordinate system is decided once, at
+        construction time; runtime never infers numbers into a coordinate
+        system.
+
+        Parameters
+        ----------
+        coord_system : CoordinateSystem | None
+            The value passed to the constructor.
+
+        Returns
+        -------
+        CoordinateSystem | None
+            The validated value to store on the dataset.
+
+        Raises
+        ------
+        ValueError
+            If the value violates the subclass's policy.
+
+        Notes
+        -----
+        Subclass policies are deliberately opposite: a trajectory dataset
+        requires an explicit coordinate system (a raw table carries none, so
+        a default would silently mislabel the data), while a location-sequence
+        dataset requires ``None`` (it has no coordinate semantics at all).
+        """
+        raise NotImplementedError(
+            "Subclasses should implement this method."
+        )  # pragma: no cover
 
     @property
-    def coord_system(self) -> CoordinateSystem:
+    def coord_system(self) -> CoordinateSystem | None:
         """
         Get the coordinate system of the dataset.
 
         Returns
         -------
-        CoordinateSystem
-            The coordinate system of the trajectory data.
+        CoordinateSystem | None
+            The coordinate system of the trajectory data; ``None`` for
+            datasets without coordinate semantics (``LocSeqDataset``).
         """
         return self._coord_system
 
@@ -358,6 +514,63 @@ class BaseArrowDataset(ABC):
         return cls(table=arrow_table, coord_system=coord_system)
 
     @classmethod
+    def _init_from_grouped_points(
+        cls,
+        points: pa.Table,
+        *,
+        seq_key: str,
+        point_values: pa.Array,
+        ts: str | None,
+        entity_id: str | None,
+        coord_system: CoordinateSystem | None,
+    ) -> "BaseArrowDataset":
+        """Shared vectorized core of the subclasses' ``init_from_points``.
+
+        ``point_values`` is the per-point ``seq`` child array already in the
+        schema's value type (one entry per row of ``points``); it is grouped
+        into one ``seq`` list per run of ``seq_key`` via the run offsets.
+        The caller is responsible for checking that the named columns exist.
+        """
+        offsets, first_idx = _group_contiguous_runs(points_column(points, seq_key))
+        n_groups = len(first_idx)
+        schema = cls.schema()
+
+        def _field_type(col: ArrowColName) -> pa.DataType:
+            return schema.field(col.value).type
+
+        seq = pa.LargeListArray.from_arrays(
+            offsets, point_values, type=_field_type(ArrowColName.SEQ)
+        )
+
+        if entity_id is None:
+            entity_ids = pa.nulls(n_groups, _field_type(ArrowColName.ENTITY_ID))
+        else:
+            entity_ids = pc.take(
+                points_column(points, entity_id, allow_nulls=True), first_idx
+            ).cast(_field_type(ArrowColName.ENTITY_ID))
+
+        if ts is None:
+            start_ts = pa.nulls(n_groups, _field_type(ArrowColName.START_TS))
+            ts_seq = pa.nulls(n_groups, _field_type(ArrowColName.TS_SEQ))
+        else:
+            ts_values = _epoch_seconds(points_column(points, ts), ts)
+            start_ts = pc.take(ts_values, first_idx)
+            ts_seq = pa.LargeListArray.from_arrays(
+                offsets, ts_values, type=_field_type(ArrowColName.TS_SEQ)
+            )
+
+        columns = {
+            ArrowColName.SEQ.value: seq,
+            ArrowColName.ENTITY_ID.value: entity_ids,
+            ArrowColName.START_TS.value: start_ts,
+            ArrowColName.TS_SEQ.value: ts_seq,
+        }
+        table = pa.Table.from_arrays(
+            [columns[field.name] for field in schema], schema=schema
+        )
+        return cls(table=table, coord_system=coord_system)
+
+    @classmethod
     def init_from_arrow(
         cls,
         table: pa.Table,
@@ -399,15 +612,15 @@ class BaseArrowDataset(ABC):
     @classmethod
     def init_from_table(
         cls,
-        table: pa.Table | pl.DataFrame | pd.DataFrame,
+        table: pa.Table,
         coord_system: CoordinateSystem,
     ) -> "BaseArrowDataset":
         """
-        Initialize the dataset from a Polars, Pandas, or Arrow table.
+        Initialize the dataset from an Arrow table.
 
         Parameters
         ----------
-        table : pa.Table | pl.DataFrame | pd.DataFrame
+        table : pa.Table
             The input table to initialize the dataset.
         coord_system : CoordinateSystem
             The coordinate system of the trajectory data.
@@ -490,7 +703,10 @@ class BaseArrowDataset(ABC):
             unsafe=True,
             coord_system=self._coord_system,
         )
-        if not self.feature_table:
+        # empty-table disposition: see __getitems__ — an empty-but-present
+        # feature_table must travel with the sliced dataset rather than be
+        # dropped by a truthy check.
+        if self.feature_table is None:
             return ds
         ds.set_feature_table(self.feature_table.slice(idx, length=1))
         return ds
@@ -511,6 +727,14 @@ class BaseArrowDataset(ABC):
         BaseArrowDataset
             A new dataset containing the requested rows.
         """
+        # Named raw fast path (data-boundary keep-list, collate dispatch):
+        # the all-int check is the container validation — a flat run of
+        # Python/numpy integers is what a plain
+        # DataLoader collate hands over (rows are addressed by the schema's
+        # own table slicing, never by positional column arithmetic); any
+        # other element shape takes the flatten branch, which additionally
+        # absorbs the nested one-element lists a BatchSampler emits around
+        # numpy index arrays.
         if all(isinstance(tmp, (int, np.integer)) for tmp in indices):
             new_indices = indices
         else:
@@ -520,7 +744,10 @@ class BaseArrowDataset(ABC):
         ds = self.__class__(
             table=core_table, unsafe=True, coord_system=self._coord_system
         )
-        if not self.feature_table:
+        # `is not None` rather than truthiness: a 0-row feature_table is a
+        # present table, and a truthy check silently dropped it instead of
+        # letting set_feature_table enforce the row-alignment invariant.
+        if self.feature_table is None:
             return ds
 
         rows = (self.feature_table.slice(idx, length=1) for idx in new_indices)
@@ -556,6 +783,58 @@ class BaseArrowDataset(ABC):
             raise ValueError(f"feature_col: {feature_col} not exists.")
 
         return self.feature_table[feature_col][idx].as_py()
+
+    @property
+    def feature_names(self) -> list[str]:
+        """Names of the feature-table columns (empty list when no feature table is set).
+
+        Public read face of the feature schema: cross-module code asks *which*
+        features exist through this accessor instead of reaching into the
+        dataset's internal table attributes (data-boundary contract C11).
+
+        Returns
+        -------
+        list[str]
+            Column names in feature-table order; ``[]`` when no feature table
+            has been set via :meth:`set_feature_table`.
+        """
+        if self.feature_table is None:
+            return []
+        return list(self.feature_table.column_names)
+
+    def get_feature_column(self, feature_col: str) -> pa.ChunkedArray:
+        """Whole feature column as a ``pa.ChunkedArray`` (column-level sibling of :meth:`get_feature`).
+
+        Serves columnar consumers (the zero-copy ``trajdl.datasets.arrow.convert``
+        helpers, vectorized numpy reads) on the sanctioned accessor route: the
+        returned object is the same chunked column a direct
+        ``feature_table[feature_col]`` read produced, without exposing the
+        internal table itself (data-boundary contract C11).
+
+        Parameters
+        ----------
+        feature_col : str
+            Column name in the feature table.
+
+        Returns
+        -------
+        pa.ChunkedArray
+            The whole column, chunking preserved (no copy, no rechunk).
+
+        Raises
+        ------
+        ValueError
+            If no feature table is set or ``feature_col`` does not exist.
+        """
+        if self.feature_table is None:
+            raise ValueError(
+                "feature_table is None. You should set feature_table at first."
+            )
+
+        if feature_col not in self.feature_table.column_names:
+            raise ValueError(f"feature_col: {feature_col} not exists.")
+
+        return self.feature_table[feature_col]
 
     def iter_feature(self, feature_col: str) -> Generator[Any, None, None]:
         if not self.feature_table:
@@ -639,20 +918,12 @@ class BaseArrowDataset(ABC):
             meta = orjson.loads(f.read())
 
         coord_system = _coord_system_from_name(meta.get("coord_system"))
+        _check_sidecar_coord(cls, coord_system, str(meta_path))
 
         ds = cls._init_from_parquet(p / CORE_TABLE_FILENAME, coord_system=coord_system)
         if (p / FEATURE_TABLE_FILENAME).exists():
             ds.set_feature_table(pq.read_table(p / FEATURE_TABLE_FILENAME))
         return ds
-
-    def to_polars(self) -> Tuple[pl.DataFrame]:
-        if self.feature_table:
-            return (
-                pl.from_arrow(self.core_table),
-                pl.from_arrow(self.feature_table),
-            )
-        else:
-            return (pl.from_arrow(self.core_table),)
 
     @classmethod
     @abstractmethod
@@ -710,13 +981,15 @@ class BaseArrowDataset(ABC):
             yield shm_handle
         finally:
             if shm_handle:
-                print(f"Cleaning up shared memory files from context: {shm_handle}")
+                logger.debug(
+                    f"Cleaning up shared memory files from context: {shm_handle}"
+                )
                 for path in shm_handle.values():
                     try:
                         if os.path.exists(path):
                             os.remove(path)
                     except OSError as e:
-                        print(f"Error removing shared memory file {path}: {e}")
+                        logger.warning(f"Error removing shared memory file {path}: {e}")
 
     @classmethod
     def load_from_shm(cls, shm_handle: Dict[str, str]) -> "BaseArrowDataset":
@@ -743,6 +1016,7 @@ class BaseArrowDataset(ABC):
         with open(meta_path, "rb") as f:
             meta = orjson.loads(f.read())
         coord_system = _coord_system_from_name(meta.get("coord_system"))
+        _check_sidecar_coord(cls, coord_system, str(meta_path))
 
         with pa.memory_map(shm_handle[CORE_TABLE_FILENAME], "rb") as source:
             with pa.ipc.open_file(source) as reader:
@@ -757,9 +1031,13 @@ class BaseArrowDataset(ABC):
     def get_view(self, idx: int) -> LocSeqView | TrajectoryView:
         constructor = None
         if self.seq_type() == SeqType.LOC_SEQ:
+            # LocSeq has no coordinate semantics: the view takes no
+            # coord_system at all (LocSeq-None is by design, not a default).
             constructor = LocSeqView
             return constructor(self.core_table, idx)
         elif self.seq_type() == SeqType.TRAJECTORY:
+            # Construction guaranteed a real coordinate system
+            # (_check_coord_system), so the view always receives one.
             constructor = TrajectoryView
             return constructor(self.core_table, idx, coord_system=self._coord_system)
         else:

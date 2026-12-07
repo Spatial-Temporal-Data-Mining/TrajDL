@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import logging
 from typing import Dict, Generator, List, Tuple
 
 import numpy as np
@@ -21,6 +22,8 @@ from torch.utils.data import Sampler
 from ...trajdl_rust import bucketize
 from ..arrow.abstract import BaseArrowDataset
 from ..arrow.ext.t2vec import T2VECPairDataset
+
+logger = logging.getLogger(__name__)
 
 
 class T2VECSampler(Sampler):
@@ -63,9 +66,9 @@ class T2VECSampler(Sampler):
 
         src_lengths = self._seq_lengths(ds.src_dataset)
         trg_lengths = self._seq_lengths(ds.trg_dataset) + 2
-        src_indices = ds.src_dataset.feature_table[
+        src_indices = ds.src_dataset.get_feature_column(
             T2VECPairDataset.FEATURE_COL_TRG_IDX
-        ].to_numpy()
+        ).to_numpy()
 
         src_bound, trg_bound = zip(*buckets_boundaries)
         buckets_map: Dict[int, List[int]] = bucketize(
@@ -78,7 +81,7 @@ class T2VECSampler(Sampler):
                 self.buckets[bucket_idx] = bucket
 
         num_in_buckets = sum(len(bucket) for bucket in self.buckets)
-        print(
+        logger.info(
             f"num out: {len(ds) - num_in_buckets} "
             "(samples outside all buckets, never sampled)"
         )

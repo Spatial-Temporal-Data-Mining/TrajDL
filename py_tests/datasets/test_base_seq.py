@@ -14,7 +14,7 @@
 
 """Contract tests for ``BaseSeq`` after the Q3 dead-parameter removal.
 
-Agenda-0.3.0 #5 (wave-5 audit Q3): ``ts_delta`` / ``dis_delta`` were dead
+Wave-5 audit Q3: ``ts_delta`` / ``dis_delta`` were dead
 constructor configuration -- stored and exposed but consumed by nothing.
 The concrete classes users actually hold (Rust ``LocSeq`` / ``Trajectory``)
 never carried those attributes (``hasattr(trajdl.LocSeq.from_list([...]),
@@ -45,7 +45,7 @@ def test_removed_params_absent_from_signature():
     params = inspect.signature(BaseSeq.__init__).parameters
     assert "ts_delta" not in params
     assert "dis_delta" not in params
-    # surviving positional/keyword contract (agenda #5 API-face note: the
+    # surviving positional/keyword contract (API-face note: the
     # removal shifts ``start_ts`` from slot 6 to slot 4)
     assert list(params) == ["self", "seq", "entity_id", "ts_seq", "start_ts"]
 
@@ -87,9 +87,13 @@ def test_start_ts_is_fourth_positional():
         ({"entity_id": 1}, "entity_id"),
         ({"ts_seq": ["x", "y"]}, "ts_seq"),
         ({"ts_seq": [1]}, "same length"),
-        ({"ts_seq": [2, 1]}, "monotonically increasing"),
+        ({"ts_seq": [2, 1]}, "non-decreasing"),
     ],
 )
 def test_surviving_validation_still_raises(kwargs, match):
     with pytest.raises(ValueError, match=match):
         _Seq(["a", "b"], **kwargs)
+
+
+def test_ts_seq_accepts_equal_consecutive_timestamps():
+    assert _Seq(["a", "b"], ts_seq=[1, 1]).ts_seq == [1, 1]

@@ -36,7 +36,7 @@ class BaseSeq(ABC):
     Notes
     -----
     The former ``ts_delta`` / ``dis_delta`` constructor parameters and
-    properties (wave-5 audit Q3, agenda-0.3.0 #5) were dead configuration:
+    properties were dead configuration:
     the concrete sequence classes users consume (Rust ``LocSeq`` /
     ``Trajectory``) never carried those attributes, and time / distance
     interval features are delivered through the Arrow ``feature_table``
@@ -67,8 +67,7 @@ class BaseSeq(ABC):
         ------
         ValueError
             If entity_id is not a string or None, if ts_seq is not a list of integers,
-            if ts_seq and seq have different lengths, or if ts_seq is not monotonically
-            increasing.
+            if ts_seq and seq have different lengths, or if ts_seq is not non-decreasing.
         """
         self._seq = self.check_seq(seq)
         if entity_id is not None and not isinstance(entity_id, str):
@@ -87,9 +86,7 @@ class BaseSeq(ABC):
                 raise ValueError("`seq` and `ts_seq` must have same length")
             for i in range(len(ts_seq) - 1):
                 if ts_seq[i] > ts_seq[i + 1]:
-                    raise ValueError(
-                        "`ts_seq` should be a monotonically increasing List[int]."
-                    )
+                    raise ValueError("`ts_seq` should be a non-decreasing List[int].")
         self._ts = ts_seq
 
         self._start_ts = start_ts

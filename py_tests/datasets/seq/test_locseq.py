@@ -107,10 +107,11 @@ class TestLocSeqTsSeqValidation:
         with pytest.raises(ValueError, match=pattern):
             LocSeq.from_list(["1"], ts_seq=[1, 2])
 
-    def test_ts_seq_must_be_monotonically_increasing(self):
-        """ts_seq must be strictly increasing."""
+    def test_ts_seq_must_be_non_decreasing(self):
+        """ts_seq must be non-decreasing (equal timestamps are allowed)."""
         pattern = re.escape(
-            "InvalidParams: 'ts_seq' should be a monotonically increasing List[int]."
+            "InvalidParams: 'ts_seq' should be a non-decreasing List[int]."
         )
         with pytest.raises(ValueError, match=pattern):
             LocSeq.from_list(["1", "2"], ts_seq=[2, 1])
+        assert len(LocSeq.from_list(["1", "2"], ts_seq=[1, 1])) == 2

@@ -49,13 +49,17 @@ def primitive_to_numpy(col: "pa.ChunkedArray | pa.Array") -> np.ndarray:
     return _numpy_zero_copy_fallback(_single_chunk(col))
 
 
-def primitive_to_tensor(col: "pa.ChunkedArray | pa.Array", dtype: torch.dtype | None = None) -> torch.Tensor:
+def primitive_to_tensor(
+    col: "pa.ChunkedArray | pa.Array", dtype: torch.dtype | None = None
+) -> torch.Tensor:
     """Primitive column → torch tensor via the zero-copy path (the numpy view shares the Arrow memory)."""
     t = torch.from_numpy(np.ascontiguousarray(primitive_to_numpy(col)))
     return t if dtype is None else t.to(dtype)
 
 
-def flat_values_offsets(col: "pa.ChunkedArray | pa.Array") -> tuple[np.ndarray, np.ndarray]:
+def flat_values_offsets(
+    col: "pa.ChunkedArray | pa.Array",
+) -> tuple[np.ndarray, np.ndarray]:
     """Variable-length primitive list column → two numpy views ``(values, offsets)`` (zero-copy read).
 
     For a sliced array (e.g. the concat product of 1-row slices produced by
@@ -94,7 +98,9 @@ def varlen_to_padded(
     lens = np.diff(offsets)
     n = len(lens)
     max_len = max(int(lens.max(initial=0)), int(min_len))
-    out = np.full((n, max_len), pad_value, dtype=values.dtype if dtype is None else dtype)
+    out = np.full(
+        (n, max_len), pad_value, dtype=values.dtype if dtype is None else dtype
+    )
     if n and max_len and len(values):
         rows = np.repeat(np.arange(n), lens)
         pos = np.arange(int(offsets[-1])) - np.repeat(offsets[:-1], lens)

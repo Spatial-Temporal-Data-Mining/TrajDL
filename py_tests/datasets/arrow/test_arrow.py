@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import List
 
 import numpy as np
-import polars as pl
+import pyarrow as pa
 import pytest
 from tqdm import trange
 from trajdl import CoordinateSystem, LocSeq, LocSeqView, Trajectory, TrajectoryView
@@ -119,12 +119,14 @@ def test_init_from_different_types(
     测试数据集从不同类型的数据进行初始化
     """
     for ds in [test_locseq_dataset, test_trajectory_dataset]:
-        df = ds.to_polars()[0]
-        assert isinstance(df, pl.DataFrame)
-        assert df.height == len(ds)
+        table = ds.core_table
+        assert isinstance(table, pa.Table)
+        assert table.num_rows == len(ds)
 
         for col_enum in ArrowColName:
-            arrow_table = df.drop(col_enum.value).to_arrow()
+            arrow_table = table.remove_column(
+                table.schema.get_field_index(col_enum.value)
+            )
             with pytest.warns(
                 RuntimeWarning, match=r"Field .* does not exist in the input table."
             ):
@@ -135,17 +137,15 @@ def test_init_from_different_types(
                 for t in tmp_table_col:
                     assert t.as_py() is None
 
-        ds.__class__.init_from_table(df, coord_system=ds.coord_system)
-        ds.__class__.init_from_table(df.to_pandas(), coord_system=ds.coord_system)
-        ds.__class__.init_from_table(df.to_arrow(), coord_system=ds.coord_system)
+        ds.__class__.init_from_table(table, coord_system=ds.coord_system)
 
         with pytest.raises(
             ValueError,
-            match=re.escape(
-                "`table` should be an instance of {'pyarrow.Table', 'polars.DataFrame', 'pandas.DataFrame'}"
-            ),
+            match=re.escape("`table` should be an instance of {'pyarrow.Table'}"),
         ):
-            ds.__class__.init_from_table(df.to_dicts(), coord_system=ds.coord_system)
+            ds.__class__.init_from_table(
+                table.to_pydict(), coord_system=ds.coord_system
+            )
 
 
 def test_arrow_datasets_properties(
