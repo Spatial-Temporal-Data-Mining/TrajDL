@@ -40,8 +40,10 @@ class TestSubsetTrajectory:
         traj = traj_samples[0]
         original_len = len(traj)
 
-        if original_len < 10:
-            pytest.skip("Trajectory too short for subset test")
+        assert original_len >= 10, (
+            "session fixture traj_samples[0] drifted below the subset-test "
+            "floor (>= 10 points) — fixture drift must fail, not skip"
+        )
 
         ratio = 0.7
         result = subset_trajectory(traj, ratio)
@@ -56,8 +58,11 @@ class TestSubsetTrajectory:
         traj = traj_samples[0]
         original_np, _ = traj.to_numpy()
 
-        if len(traj) < 20:
-            pytest.skip("Trajectory too short")
+        assert len(traj) >= 20, (
+            "session fixture traj_samples[0] drifted below the "
+            "continuous-segment-test floor (>= 20 points) — fixture drift "
+            "must fail, not skip"
+        )
 
         result = subset_trajectory(traj, 0.5)
         result_np, _ = result.to_numpy()

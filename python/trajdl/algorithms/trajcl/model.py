@@ -341,6 +341,7 @@ class TrajCLLightning(BaseLightningModel):
             spatial_layers=spatial_layers,
         )
 
+    @torch.no_grad()
     def forward(self, batch: TrajCLSample) -> torch.Tensor:
         """Encode trajectories for inference.
 
@@ -472,36 +473,41 @@ class TrajCLLightning(BaseLightningModel):
         self.log("val_loss", loss, batch_size=batch_size)
         return loss
 
-    def configure_optimizers(self):
+    def configure_optimizers(self, optimizer_type=None, learning_rate=None):
         """Configure optimizer and lr scheduler.
 
         Matches original TrajCL: Adam + StepLR(step_size=5, gamma=0.5).
+        Keeps the house override contract (algorithm_contract.md AC-10 family
+        form, deepmove.py:437 precedent): optional params fall back to the
+        instance values, so Lightning's zero-arg call is unchanged.
 
         Returns
         -------
         dict
             Optimizer and lr_scheduler config.
         """
-        if self.optimizer_type == "adam":
+        optimizer_type = optimizer_type or self.optimizer_type
+        learning_rate = learning_rate or self.learning_rate
+        if optimizer_type == "adam":
             optimizer = torch.optim.Adam(
                 self.parameters(),
-                lr=self.learning_rate,
+                lr=learning_rate,
                 weight_decay=self._weight_decay,
             )
-        elif self.optimizer_type == "sgd":
+        elif optimizer_type == "sgd":
             optimizer = torch.optim.SGD(
                 self.parameters(),
-                lr=self.learning_rate,
+                lr=learning_rate,
                 weight_decay=self._weight_decay,
             )
-        elif self.optimizer_type == "rmsprop":
+        elif optimizer_type == "rmsprop":
             optimizer = torch.optim.RMSprop(
                 self.parameters(),
-                lr=self.learning_rate,
+                lr=learning_rate,
                 weight_decay=self._weight_decay,
             )
         else:
-            raise ValueError(f"Unsupported optimizer type: {self.optimizer_type}")
+            raise ValueError(f"Unsupported optimizer type: {optimizer_type}")
 
         scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=5, gamma=0.5)
         return {

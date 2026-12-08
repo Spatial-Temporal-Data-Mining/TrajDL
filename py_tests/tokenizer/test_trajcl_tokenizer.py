@@ -60,7 +60,7 @@ def trajcl_tokenizer(traj_samples: List[Trajectory]) -> TrajCLTokenizer:
 def test_trajcl_tokenizer(
     trajcl_tokenizer: TrajCLTokenizer, traj_samples: List[Trajectory]
 ):
-    path = os.path.join(FOLDER, "test_trajcl_tokenizer.pkl")
+    path = os.path.join(FOLDER, "test_trajcl_tokenizer.json")
     trajcl_tokenizer.save_pretrained(path)
 
     samples = traj_samples[:5]

@@ -289,8 +289,17 @@ class TrajSimiLightning(BaseLightningModel):
         float
             Hitting ratio
         """
-        assert preds.shape == truths.shape
-        assert pred_topk < preds.shape[1] and truth_topk < preds.shape[1]
+        assert preds.shape == truths.shape, (
+            f"preds and truths must have the same shape, got "
+            f"preds.shape={tuple(preds.shape)}, "
+            f"truths.shape={tuple(truths.shape)}"
+        )
+        if not (pred_topk < preds.shape[1] and truth_topk < preds.shape[1]):
+            raise ValueError(
+                f"pred_topk and truth_topk must both be smaller than the "
+                f"number of candidates, got pred_topk={pred_topk}, "
+                f"truth_topk={truth_topk}, preds.shape[1]={preds.shape[1]}"
+            )
 
         _, preds_k_idx = torch.topk(preds, pred_topk + 1, dim=1, largest=False)
         _, truths_k_idx = torch.topk(truths, truth_topk + 1, dim=1, largest=False)
@@ -305,29 +314,36 @@ class TrajSimiLightning(BaseLightningModel):
 
         return (tp - N) / (truth_topk * N)
 
-    def configure_optimizers(self):
-        """Configure optimizer and lr scheduler."""
+    def configure_optimizers(self, optimizer_type=None, learning_rate=None):
+        """Configure optimizer and lr scheduler.
+
+        House override contract per algorithm_contract.md AC-10 (same form as
+        model.py in this family): optional params fall back to the instance
+        values, Lightning's zero-arg call unchanged.
+        """
+        optimizer_type = optimizer_type or self.optimizer_type
+        learning_rate = learning_rate or self.learning_rate
         params = [
             {
                 "params": self.regression_head.parameters(),
-                "lr": self.learning_rate,
+                "lr": learning_rate,
                 "weight_decay": self._weight_decay,
             },
             {
                 "params": self.encoder_q.parameters(),
-                "lr": self.learning_rate,
+                "lr": learning_rate,
                 "weight_decay": 0.0,
             },
         ]
 
-        if self.optimizer_type == "adam":
+        if optimizer_type == "adam":
             optimizer = torch.optim.Adam(params)
-        elif self.optimizer_type == "sgd":
+        elif optimizer_type == "sgd":
             optimizer = torch.optim.SGD(params)
-        elif self.optimizer_type == "rmsprop":
+        elif optimizer_type == "rmsprop":
             optimizer = torch.optim.RMSprop(params)
         else:
-            raise ValueError(f"Unsupported optimizer type: {self.optimizer_type}")
+            raise ValueError(f"Unsupported optimizer type: {optimizer_type}")
 
         scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=10, gamma=0.5)
         return {

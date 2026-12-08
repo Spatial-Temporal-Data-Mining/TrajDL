@@ -12,6 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Provenance: attribution-only reimplementation of the MoCo framework
+# (https://github.com/facebookresearch/moco; MIT since 2023-01-18, CC-BY-NC 4.0
+# before that date — never Apache-2.0). The reference shape reached us through
+# the TrajCL authors' fork naming (https://github.com/changyanchuan/TrajCL),
+# which publishes no license, so no code is copied: the construction was
+# re-expressed in TrajDL style, leaving zero verbatim-overlap lines; registered
+# in NOTICE.
+
 """Momentum Contrast (MoCo) framework for TrajCL.
 
 Based on: https://arxiv.org/abs/1911.05722
@@ -110,17 +118,18 @@ class MoCo(nn.Module):
     ):
         super(MoCo, self).__init__()
 
-        self.queue_size = queue_size
-        self.mmt = mmt
-        self.temperature = temperature
-
+        # Scalar settings first (no RNG consumed): the InfoNCE classifier, the
+        # logits temperature, the momentum coefficient and the queue capacity.
         self.criterion = nn.CrossEntropyLoss()
+        self.temperature = temperature
+        self.mmt = mmt
+        self.queue_size = queue_size
 
-        # Create encoders
+        # Submodule registration order below is load-bearing: it fixes both
+        # state_dict key order and the RNG draw order, so the query projector
+        # must be constructed before the key projector.
         self.encoder_q = encoder_q
         self.encoder_k = encoder_k
-
-        # Create projection heads
         self.mlp_q = Projector(nemb, nout)
         self.mlp_k = Projector(nemb, nout)
 
@@ -203,6 +212,8 @@ class MoCo(nn.Module):
         q = nn.functional.normalize(q, dim=1)
 
         # Compute key features (no gradient)
+        # Block (registered exception, no_grad_standard.md #21): the q branch
+        # above must build the training graph, so no_grad cannot cover the method.
         with torch.no_grad():
             self._momentum_update_key_encoder()
             k = self.mlp_k(self.encoder_k(**kwargs_k))

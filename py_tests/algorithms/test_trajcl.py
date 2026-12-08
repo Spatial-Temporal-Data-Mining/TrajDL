@@ -145,6 +145,30 @@ class TestMoCo:
         assert targets.shape == (batch_size,)
         assert (targets == 0).all()
 
+    def test_seeded_construction_is_reproducible(self):
+        """RNG-order canary: construction order pins the RNG draw order of the
+        two Projector heads and the queue buffer, so two seeded constructions
+        must be bit-identical (state_dict key order, every tensor, and the
+        key-side requires_grad flags). Reordering the submodule assignments in
+        MoCo.__init__ breaks this test.
+        """
+
+        def build(seed):
+            torch.manual_seed(seed)
+            enc_q = torch.nn.Linear(8, 4)
+            enc_k = torch.nn.Linear(8, 4)
+            return MoCo(enc_q, enc_k, nemb=4, nout=2, queue_size=7)
+
+        for seed in (0, 42):
+            left, right = build(seed), build(seed)
+            left_sd, right_sd = left.state_dict(), right.state_dict()
+            assert list(left_sd) == list(right_sd)
+            for key in left_sd:
+                assert torch.equal(left_sd[key], right_sd[key]), key
+            assert [(n, p.requires_grad) for n, p in left.named_parameters()] == [
+                (n, p.requires_grad) for n, p in right.named_parameters()
+            ]
+
 
 class TestProjector:
     """Tests for Projector module."""
@@ -230,8 +254,8 @@ class TestTrajCLLightning:
         trajcl_tokenizer: TrajCLTokenizer,
         tmp_path,
     ):
-        """standard §3.2 T1：yaml 纯路径字符串必须能直接实例化 Lightning 模块."""
-        path = tmp_path / "tokenizer.pkl"
+        """tokenizer 的 yaml 纯路径字符串必须能直接实例化 Lightning 模块."""
+        path = tmp_path / "tokenizer.json"
         trajcl_tokenizer.save_pretrained(path)
         model = TrajCLLightning(
             tokenizer=str(path),

@@ -85,7 +85,8 @@ class TestTrajCLAugment:
         self, test_trajectory_dataset: TrajectoryDataset
     ):
         """Regression: collate feeds TrajectoryView (from iter_as_seqs), which
-        has no to_container — 'straight' must still return an equal Trajectory."""
+        has no to_container — 'straight' must still return an equal Trajectory.
+        """
         view = next(iter(test_trajectory_dataset.iter_as_seqs()))
         result = trajcl_augment(view, "straight")
         assert isinstance(result, Trajectory)
