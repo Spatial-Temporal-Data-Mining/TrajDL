@@ -11,96 +11,96 @@ kernelspec:
   name: python3
 ---
 
-# Data Minipulation
+# Data Manipulation
 
 +++
 
-TrajDL对数据类型进行了抽象，支持位置序列和轨迹序列两种数据集。在数据集的来源上区分为私有数据集和公开数据集。
+TrajDL abstracts its data types and supports datasets of both location sequences and trajectory sequences. By provenance, datasets fall into private datasets and public datasets.
 
-TrajDL提供了位置序列`LocSeq`和轨迹`Trajectory`两种类型，用户需要自行将数据转换为两种类型组成的`List`，然后将其放入`LocSeqDataset`和`TrajectoryDataset`便可完成数据的管理和使用。
+TrajDL provides two types: the location sequence `LocSeq` and the trajectory `Trajectory`. Users either convert their own data into a list of these two types and build a dataset with `init_from_seqs`, or hand their data over as a table — a `pyarrow.Table`, the only table form the dataset entry points accept (dataframes from other table libraries enter through their Arrow export, e.g. `df.to_arrow()`) — directly to `LocSeqDataset.init_from_table` or `TrajectoryDataset.init_from_table` to manage and use the data.
 
 +++
 
-## 公开数据集管理
+## Public dataset management
 
-公开数据集接口可以帮助管理公开数据集，如Gowalla, porto等。用户可以通过这类接口快速下载原始数据集并轻松构建缓存，提升数据集的加载效率。
+The public dataset interfaces help manage public datasets such as Gowalla and Porto. Through these interfaces, users can quickly download the raw datasets and easily build caches, improving dataset load efficiency.
 
-我们以Gowalla为例，介绍如何使用公开数据集的接口。
+We use Gowalla as an example to show how to use the public dataset interfaces.
 
 ```{code-cell} ipython3
 from trajdl.datasets.open_source import GowallaDataset
 
-# 加载Gowalla数据集的元信息，打印元信息
+# Load the Gowalla dataset's metadata and print it
 gowalla = GowallaDataset()
 print(gowalla)
 ```
 
-通过运行上述命令可以看到TrajDL定义的公开数据集的信息，包含数据名、数据大小、下载链接，SHA-256等信息。
+Running the command above shows the information TrajDL defines for the public dataset, including the dataset name, the data size, the SHA-256 hash, and the repository locations on the two hubs (HuggingFace / ModelScope-CN) (datasets are distributed hub-only: only hub downloads are offered, and direct raw-URL links have been deprecated).
 
 ```{code-cell} ipython3
-# 以polars DataFrame的类型加载数据
+# Load the data as a polars DataFrame
 df = gowalla.load(return_as="pl")
 df.head()
 ```
 
-除了polars.DataFrame, TrajDL还提供了pandas.DataFrame, pyarrow.Table类型的支持。
+The `load` interface of the public-dataset (ingest) face returns one of two
+table forms: `polars.DataFrame` (the default, shown above) or `pyarrow.Table`
+(`return_as="pa"`, shown below). This face is preprocessing territory: once
+the raw data has been shaped, it enters the training-side dataset surface only
+as a `pyarrow.Table` — either by loading with `return_as="pa"` directly or by
+exporting the polars frame with `df.to_arrow()`.
 
 ```{code-cell} ipython3
-# 以pandas.DataFrame的形式返回
-df = gowalla.load(return_as="pd")
-df.head()
-```
-
-```{code-cell} ipython3
-# 以pyarrow.Table的形式返回
+# Return as a pyarrow.Table
 table = gowalla.load(return_as="pa")
 table.schema
 ```
 
-公开数据集的格式与其官方提供的定义是一致的，用户可以通过上述接口自行处理数据。
+The format of a public dataset matches the definition published by its official source; users can process the data themselves through the interfaces above.
 
 +++
 
-### 自定义数据集管理
+### Download source selection (HuggingFace / ModelScope-CN)
 
-为了避开部分区域的网络限制，TrajDL支持用户自己下载公开数据集后通过接口加载到TrajDL中。TrajDL提供了3种方法来实现这个需求，下面我们会以Gowalla数据集为例介绍这几种方法。
+TrajDL downloads public datasets only from the two hubs HuggingFace and ModelScope-CN (hub-only distribution), and guarantees integrity through SHA-256 verification. Using the Gowalla dataset as an example, we describe several common usage patterns below.
 
-#### 方法1，修改环境变量
+#### Method 1: switch the download source via an environment variable
 
-用户可以自行寻找下载速度较快的网站，并获得原始数据集的下载链接，比如`https://xxxxxx/datasets/loc-gowalla_totalCheckins.txt.gz`。每个公开数据集的url都有一个环境变量可以设置，GowallaDataset的环境变量名是GOWALLA_URL，可以通过下面的命令设置环境变量：
+The download source defaults to `huggingface`. In environments that cannot connect to HuggingFace directly (e.g. an internal corporate network), you can switch to ModelScope:
 
 ```bash
-export GOWALLA_URL=https://xxxxxx/datasets/loc-gowalla_totalCheckins.txt.gz
+export TRAJDL_DATASET_SOURCE=modelscope
 ```
 
-然后再运行TrajDL相关的代码，比如
+You can also configure a HuggingFace mirror site:
+
+```bash
+export HF_ENDPOINT=https://hf-mirror.com
+```
+
+Then run your TrajDL code as usual, for example
 
 ```python
 from trajdl.datasets.open_source.conf import GowallaDataset
 
 ds = GowallaDataset()
-ds.load(return_as="pd").head()
+ds.load(return_as="pl").head()
 ```
 
-TrajDL会读取环境变量并自动设置url为环境变量里面指定的url。
+#### Method 2: specify the download source explicitly in code
 
-#### 方法2，修改数据集的默认url
-
-和上面的方法差不多，只不过url是配置在代码内部。
+The `source` parameter has higher priority than the `TRAJDL_DATASET_SOURCE` environment variable and supports only the two values `huggingface` and `modelscope`.
 
 ```python
 from trajdl.datasets.open_source.conf import GowallaDataset
 
-gowalla_url = "https://xxxxxx/datasets/loc-gowalla_totalCheckins.txt.gz"
-
 ds = GowallaDataset()
-ds.set_url(gowalla_url)
-ds.load(return_as="pd").head()
+ds.load(return_as="pl", source="modelscope").head()
 ```
 
-#### 方法3，用户自行下载数据集之后通过接口配置
+#### Method 3: offline loading after downloading the dataset yourself
 
-用户先将数据集下载到任意一个目录，比如`datasets/loc-gowalla_totalCheckins.txt.gz`，然后通过下面的代码就可以加载数据了。
+First download the dataset to any directory, e.g. `datasets/loc-gowalla_totalCheckins.txt.gz`, and then you can load the data with the code below.
 
 ```python
 from trajdl.datasets.open_source.conf import GowallaDataset
@@ -108,12 +108,12 @@ from trajdl.datasets.open_source.conf import GowallaDataset
 original_dataset_path = "datasets/loc-gowalla_totalCheckins.txt.gz"
 
 ds = GowallaDataset()
-ds.load(return_as="pd", original_dataset_path=original_dataset_path).head()
+ds.load(return_as="pl", original_dataset_path=original_dataset_path).head()
 ```
 
-#### 备注
+#### Remarks
 
-TrajDL的代码里面配置了公开数据集的默认url和SHA-256的值，用户需要下载相同的数据集才能正常使用上述两种方法完成数据加载。
+Datasets are cached under `~/.cache/trajdl/dataset/`, and the hub SDKs' download caches are redirected to `~/.cache/trajdl/hub/`. After a download completes, the file size and SHA-256 are verified; if verification fails, the corrupted file is deleted and an error is raised.
 
 ```{code-cell} ipython3
 

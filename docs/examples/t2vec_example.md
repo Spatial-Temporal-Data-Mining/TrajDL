@@ -4,7 +4,7 @@ jupytext:
     extension: .md
     format_name: myst
     format_version: 0.13
-    jupytext_version: 1.16.4
+    jupytext_version: 1.16.6
 kernelspec:
   display_name: Python 3 (ipykernel)
   language: python
@@ -13,27 +13,27 @@ kernelspec:
 
 # T2VEC
 
-在本篇文档中，我们将会使用`TrajDL`来实现T2VEC算法。我们会以代码的形式介绍如下内容：
+In this document, we will implement the T2VEC algorithm with `TrajDL`. We introduce the following content in code form:
 
-* Porto轨迹数据集的加载和预处理
-* 原始数据集转化为TrajDL标准数据集
-* Tokenizer构建
-* T2VEC模型训练和推理
+* Loading and preprocessing the Porto trajectory dataset
+* Converting the raw dataset into a TrajDL standard dataset
+* Building the Tokenizer
+* Training and inference of the T2VEC model
 
 
-## Porto轨迹数据加载和预处理
+## Loading and preprocessing the Porto trajectory data
 
-[Porto数据集]是波尔多市出租车轨迹数据，详细介绍见[Open Source Datasets](../data/open_source_dataset.md)。在这里我们将使用`TrajDL`的`PortoDataset`接口来加载。
+The [Porto dataset](../data/open_source_dataset.md) is the taxi-trajectory dataset of the city of Porto; see [Open Source Datasets](../data/open_source_dataset.md) for the detailed introduction. Here we load it with `TrajDL`'s `PortoDataset` interface.
 
 ```{code-cell} ipython3
 import polars as pl
 from trajdl.datasets.open_source import PortoDataset
 
-# 以polar.DataFrame的数据类型返回，为了便于展示，限制10000条数据
+# Return as a polars.DataFrame; limited to 10000 rows to keep the display small
 porto = PortoDataset()
 
 original_trajs = (
-    porto.load(return_as="pl")
+    porto.load(return_as="pl", n_rows=500_000)
     .filter(pl.col("MISSING_DATA") == False)
     .sort("TIMESTAMP")["POLYLINE"]
     .limit(10000)
@@ -43,31 +43,31 @@ original_trajs.head(1)
 ```
 
 ```{tip}
-`TrajDL`还提供可扩展的`OpenSourceDataset`的接口来支持用户自行配置和加载开源数据集。
+`TrajDL` also provides an extensible `OpenSourceDataset` interface so that users can configure and load their own open-source datasets.
 ```
 
 
-## TrajectoryDataset的构建
+## Building the TrajectoryDataset
 
-加载好Porto数据集之后，还无法直接用于模型的输入，需要将其转化为`TrajDL`中的标准轨迹点序列数据`Trajectory`，下面将介绍如何使用`TrajDL`中的API进行转换。
+After the Porto dataset is loaded, it still cannot be fed to the model directly: it must first be converted into `Trajectory`, the standard trajectory-point sequence type in `TrajDL`. Below we show how to perform the conversion with the `TrajDL` API.
 
 ```{code-cell} ipython3
 from tqdm.contrib import tenumerate
-from trajdl.datasets import Trajectory
+from trajdl import CoordinateSystem, Trajectory
 
 all_trajs = [
-    Trajectory(traj_pl.to_numpy(), entity_id=str(idx))
+    Trajectory.from_numpy(traj_pl.to_numpy(), CoordinateSystem.Wgs84, entity_id=str(idx))
     for idx, traj_pl in tenumerate(original_trajs, desc="transform trajectorys")
 ]
 print(all_trajs[0], all_trajs[0].seq[:10])
 ```
 
-接下来，我们将`Trajectory`切分为训练集、验证集和测试集部分。我们设定训练集800条轨迹，验证集和测试集分别是100条轨迹，序列最短长度是20，最大长度是100。
+Next, we split the `Trajectory` list into training, validation, and test parts. We set the training set to 800 trajectories and the validation and test sets to 100 trajectories each, with a minimum sequence length of 20 and a maximum length of 100.
 
 ```{code-cell} ipython3
 from tqdm.notebook import trange
 
-# 定义超参数
+# Define the hyper-parameters
 NUM_TRAIN, NUM_VAL, TEST_START_IDX, NUM_TEST = 800, 100, 900, 100
 MIN_LENGTH, MAX_LENGTH = 20, 100
 MIN_LENGTH_TEST, MAX_LENGTH_TEST = 60, 200
@@ -95,16 +95,16 @@ print(len(train_traj), len(val_traj), len(test_traj))
 ```
 
 ```{tip}
-如果数据集过于庞大，亦可以将其转换为`TrajectoryDatset`并使用`save`函数来将数据集保存在磁盘中。
+If the dataset is too large, you can also convert it into a `TrajectoryDatset` and use the `save` function to keep the dataset on disk.
 ```
 
-### 网格系统
+### Grid system
 
-对于上文得到的`TrajectoryDataset`，其中数据的基本形式是轨迹的经纬度点序列，我们需要将其离散化转换为类似于自然语言处理领域的`token`，后续作为`Embedding Layer`的输入来获取词向量嵌入表征。
+For the `Trajectory` data obtained above, the basic form of the data is sequences of longitude/latitude points of trajectories; we need to discretize them into `token`s, analogous to the natural-language-processing domain, so that they can later feed the `Embedding Layer` to obtain word embedding representations.
 
-因此，在`TrajDL`中我们提供了`GridSystem`网格系统的API，读者使用该API可直接建立一套用于经纬度点转网格的系统，将连续的经纬度点离散化为网格（网格即为`token`）。另外，`GridSystem`底层封装了`C++`编写的`trajdl_cpp`工具来优化计算，详细的介绍参见[网格系统](../tools/grid.md)。
+Therefore, `TrajDL` provides the `GridSystem` API: with this API, readers can directly set up a system that maps longitude/latitude points to grids, discretizing continuous coordinates into grid cells (a grid cell is a `token`). Under the hood, `GridSystem` wraps the `Rust`-implemented `trajdl_rust` extension to speed up the computation; see [Grid system](../tools/grid.md) for a detailed introduction.
 
-波尔多市的地图如[图1](#porto-map)所示，我们按照$100m \times 100m$为一个网格将地图进行切分，以此构建网格系统。
+The map of the city of Porto is shown in [Figure 1](#porto-map). We tile the map with cells of $100m \times 100m$ to build the grid system.
 
 ```{figure} ../_static/images/porto_google_map.jpg
 :alt: Porto Map
@@ -112,47 +112,45 @@ print(len(train_traj), len(val_traj), len(test_traj))
 :align: center
 :name: porto-map
 
-图1. 波尔多市地图（图源：Google Map）
+Figure 1. Map of the city of Porto (map source: Google Map)
 ```
 
-先创建网格系统在波尔多市的边界
+First create the grid system over the boundary of the city of Porto
 
 ```{code-cell} ipython3
-from trajdl import trajdl_cpp
+from trajdl import Coordinate, RectangleBoundary
 
-# 基于经纬度系统的区域边界
-boundary_original = trajdl_cpp.grid.RectangleBoundary(
-    min_x=-8.690261,
-    min_y=41.140092,
-    max_x=-8.549155,
-    max_y=41.185969,
+# Regional boundary in the longitude/latitude coordinate system
+boundary_original = RectangleBoundary(
+    min_point=Coordinate.Wgs84(-8.690261, 41.140092),
+    max_point=Coordinate.Wgs84(-8.549155, 41.185969),
 )
-# 转换为基于平面坐标系的区域边界
+# Convert it to a boundary in the planar coordinate system
 boundary = boundary_original.to_web_mercator()
 print(f"boundary_original: {boundary_original}")
 print(f"boundary: {boundary}")
 ```
 
-通过打印的`boundary_original`和`boundary`两个变量可以看出这里存在两个坐标系统，一种是基于原始经纬度的坐标系统，另外一种是墨卡托投影系统，将原始的三维地球表面映射到二维平面系统。在T2VEC中使用的是墨卡托投影系统，该系统中数值的单位是”米“，在赤道处的比例是$1:1$（即墨卡托系统里赤道处的1米对应于1米的实际距离）。更为详细的介绍参见[Grid](../tools/grid.md)。
+From the printed `boundary_original` and `boundary` variables we can see there are two coordinate systems: one based on the raw longitude/latitude, and the Mercator projection system, which maps the original three-dimensional earth surface onto a two-dimensional plane. T2VEC uses the Mercator projection system, in which the unit is the "meter" and the scale at the equator is $1:1$ (that is, 1 meter at the equator in the Mercator system corresponds to 1 meter of actual distance). A more detailed introduction is in [Grid](../tools/grid.md).
 
-在`TrajDL`中提供了将经纬度坐标转换为平面坐标的API：
+`TrajDL` provides an API that converts longitude/latitude coordinates into planar coordinates:
 
 ```{code-cell} ipython3
-print(trajdl_cpp.grid.convert_gps_to_webmercator(-8.690261, 41.140092))
-print(trajdl_cpp.grid.convert_gps_to_webmercator(0, 0))
+print(Coordinate.Wgs84(-8.690261, 41.140092).to_web_mercator())
+print(Coordinate.Wgs84(0, 0).to_web_mercator())
 ```
 
-可以看到经纬度坐标$(0,0)$对应墨卡托投影系统中的坐标原点$(0,0)$。下面我们在墨卡托系统中对波尔多市的地图进行网格系统的构建，一个网格单元的大小是$100m \times 100m$
+We can see that the longitude/latitude coordinate $(0,0)$ corresponds to the origin $(0,0)$ of the Mercator projection system. Next we build the grid system for the city of Porto's map in the Mercator system, where one grid cell is $100m \times 100m$
 
 ```{code-cell} ipython3
-from trajdl.grid import SimpleGridSystem
+from trajdl import SimpleGridSystem
 
-# 网格的划分距离为100m
+# The grid is partitioned at a distance of 100m
 grid_width, grid_height = 100, 100
 
-# 创建网格系统
+# Create the grid system
 grid = SimpleGridSystem(
-    # 使用波尔多市的左下角点和右上角点来构建和切分网格系统
+    # Use the lower-left and upper-right corner points of the city of Porto to build and partition the grid system
     boundary,
     step_x=grid_width,
     step_y=grid_height,
@@ -160,23 +158,23 @@ grid = SimpleGridSystem(
 print(len(grid), grid.num_x_grids, grid.num_y_grids)
 ```
 
-给定一个波尔多市的经纬度，即可映射到`SimpleGridSystem`中的一个网格`token`
+Given a longitude/latitude in the city of Porto, it maps to a grid `token` in the `SimpleGridSystem`
 
 ```{code-cell} ipython3
-# 转墨卡托坐标系统
-web_mercator_location = trajdl_cpp.grid.convert_gps_to_webmercator(-8.610291, 41.140746)
-# 转网格id
+# Convert to the Mercator coordinate system
+web_mercator_location = Coordinate.Wgs84(-8.610291, 41.140746).to_web_mercator()
+# Convert to the grid id
 x, y = web_mercator_location.x, web_mercator_location.y
-grid_id = grid.locate_unsafe(x, y)
+grid_id = grid.locate_in_grid(Coordinate.WebMercator(x, y))
 
 print(web_mercator_location, grid_id)
 ```
 
-## Tokenizer的构建
+## Building the Tokenizer
 
-在构建完`GridSystem`之后，我们要开始构建`Tokenizer`。在此处，`Tokenizer`的作用是给定一个输入的经纬度点（对应自然语言处理领域中一个`word`），使用`Tokenizer`将其转换为一个`token`，该`token`的表现形式是一个`int`类型的整数，作为`Embedding Layer`的输入来得到对应的*词嵌入表示*（word embedding）。
+After the `GridSystem` is built, we start building the `Tokenizer`. Here, the `Tokenizer`'s job is: given an input longitude/latitude point (analogous to a `word` in the natural-language-processing domain), convert it into a `token`, which is represented as an integer of type `int` and feeds the `Embedding Layer` to obtain the corresponding *word embedding*.
 
-在`TrajDL`中，我们提供了`T2VECTokenizer`的API来构建`Tokenizer`：
+In `TrajDL`, we provide the `T2VECTokenizer` API to build the `Tokenizer`:
 
 ```{code-cell} ipython3
 import os
@@ -186,40 +184,41 @@ from trajdl.tokenizers.t2vec import T2VECTokenizer
 output_folder = "./output/t2vec"
 os.makedirs(output_folder, exist_ok=True)
 
-tokenizer = T2VECTokenizer.build(
-    grid=grid,
-    boundary=boundary_original,
-    trajectories=all_trajs,
-    max_vocab_size=40000,  # 词表支持的词元上限，排序逻辑是词元在数据集中的频率
-    min_freq=100,  # 被命中至少min_freq次的网格称之为`hot cell`，tokenizer中仅保留`hot cell`
+tokenizer = T2VECTokenizer.fit(
+    web_grid=grid,
+    gps_boundary=boundary_original,
+    splits=[all_trajs],
+    max_vocab_size=40000,  # Upper bound of tokens the vocabulary supports; tokens are ranked by their frequency in the dataset
+    min_freq=100,  # A grid hit at least min_freq times is a `hot cell`; the tokenizer keeps only `hot cell`s
     with_kd_tree=True,
 )
-tokenizer.save_pretrained(os.path.join(output_folder, "tokenizer.pkl"))
+tokenizer.save_pretrained(os.path.join(output_folder, "tokenizer.json"))
 print("num vocab: ", len(tokenizer))
 ```
 
-在这里，解释一下`min_freq`和`with_kd_tree`这两个参数的意义：
+Here we explain the meaning of the `min_freq` and `with_kd_tree` parameters:
 
-* `Tokenizer`构建的词表越大，那么其后续的计算量越大复杂度越高，所以希望能够用最小的词表来表示整个数据集，所以在此处，就有`min_freq`这个参数来限制，当某个词元出现的频率小于`min_freq`的时候，`Tokenizer`会剔除掉该词元，以此方式来平衡词表的大小和词表的信息量。
-* 基于上一点，如果轨迹序列的经纬度点命中了一些被剔除掉的网格`cell`，那么`Tokenizer`无法将该轨迹点转换为`token`。此时，我们提供了`KDTree`搜索的方法，将所有的`hot cell`构建`KDTree`，当轨迹点没有命中`hot cell`时，则会通过`KDTree`来搜索与该轨迹点最相近的`hot cell`作为其近似`token`。
+* The larger the vocabulary the `Tokenizer` builds, the larger and more complex the subsequent computation, so we want to represent the whole dataset with the smallest possible vocabulary. That is exactly what the `min_freq` parameter limits: when a token occurs less frequently than `min_freq`, the `Tokenizer` drops it, balancing the vocabulary size against the information the vocabulary carries.
+* Building on the previous point, if a trajectory point of a sequence hits a grid `cell` that has been dropped, the `Tokenizer` cannot convert that trajectory point into a `token`. To handle this, we provide a `KDTree` search: all `hot cell`s are organized into a `KDTree`, and when a trajectory point misses every `hot cell`, the `KDTree` searches for the `hot cell` nearest to the trajectory point to serve as its approximate `token`.
 
 
 ```{note}
-在`T2VECTokenizer`中传入的`boundary`变量是基于原始经纬度的`boundary_original`。
+The `boundary` variable passed into `T2VECTokenizer` is the raw-longitude/latitude-based `boundary_original`.
 ```
 
-## K近邻网格
-在[T2VEC](../available_algorithms/t2vec.md)中，作者为了计算基于位置距离加权的损失函数，还构建了两个矩阵，分别是当前网格的10个近邻网格索引的矩阵 $V$ ( $N \times 10$ )和当前网格的10个近邻网格距离的矩阵 $D$ ( $N \times 10$ )。在tokenizer中也集成了这两个矩阵的构建函数`k_nearest_hot_loc`。
+## K-nearest grids
+
+In [T2VEC](../available_algorithms/t2vec.md), to compute the loss weighted by location distance, the authors additionally build two matrices: the matrix $V$ ( $N \times 10$ ) holding the indices of the 10 nearest grids of the current grid, and the matrix $D$ ( $N \times 10$ ) holding the distances to those 10 nearest grids. The tokenizer also integrates a function for building these two matrices, `k_nearest_hot_loc`.
 
 ```{code-cell} ipython3
 from trajdl.common.enum import TokenEnum
 
-k = 10  # 10个最近的网格
+k = 10  # the 10 nearest grids
 SPECIAL_TOKENS = TokenEnum.values()
-vocab_list = tokenizer.vocab.keys()  # 获取全部字典的Token
+vocab_list = tokenizer.vocab.keys()  # Get all tokens of the vocabulary
 loc_list, idx_list = zip(
-    *((loc, tokenizer.loc2idx(loc)) for loc in vocab_list if loc not in SPECIAL_TOKENS)
-)  # 剔除special tokens字
+    *((loc, tokenizer.token_to_id(loc)) for loc in vocab_list if loc not in SPECIAL_TOKENS)
+)  # Remove the special tokens
 ```
 
 ```{code-cell} ipython3
@@ -227,68 +226,133 @@ import numpy as np
 
 dists, locations = tokenizer.k_nearest_hot_loc(
     loc_list, k=k
-)  # 获取k个最近的网格以及对应的距离
+)  # Get the k nearest grids and their distances
 
-# (num_locations, k)，索引矩阵
+# (num_locations, k), the index matrix
 V = np.zeros(shape=(len(vocab_list), k), dtype=np.int64)
 
-# (num_locations, k)，距离矩阵
+# (num_locations, k), the distance matrix
 D = np.zeros_like(V, dtype=np.float32)
 D[idx_list, :] = dists
 
-# 对于SPECIAL TOKENS，最近的token设定为自己
+# For SPECIAL TOKENS, the nearest token is set to themselves
 for token in SPECIAL_TOKENS:
-    idx = tokenizer.loc2idx(token)
+    idx = tokenizer.token_to_id(token)
     V[idx] = idx
 
 for line_idx, loc_list in zip(idx_list, locations):
-    V[line_idx] = [tokenizer.loc2idx(loc) for loc in loc_list]
+    V[line_idx] = [tokenizer.token_to_id(loc) for loc in loc_list]
 
-np.save(os.path.join(output_folder, "knn_indices.npy"), V)  # 保存k近邻网格的索引
-np.save(os.path.join(output_folder, "knn_distances.npy"), D)  # 保留k近邻网格的距离
+np.save(os.path.join(output_folder, "knn_indices.npy"), V)  # Save the indices of the k-nearest grids
+np.save(os.path.join(output_folder, "knn_distances.npy"), D)  # Save the distances of the k-nearest grids
 ```
 
-## 训练和推理
+## Training and inference
 
-`TrajDL`中训练环节是基于`Lightning`框架编写的，典型的模块比如数据模块`T2VECDataModule`是继承自`LightningDataModule`、模型模块`T2VEC`是基于`LightningModule`模块编写的，用户可以通过简单几行代码，调用`TrajDL`中的`API`进行训练和推理。
+The training part of `TrajDL` is written on the `Lightning` framework: typical modules such as the data module `T2VECDataModule` inherit from `LightningDataModule`, and the model module `T2VEC` is built on `LightningModule`. With just a few lines of code, users can train and run inference through the `TrajDL` `API`.
 
 ```{tip}
-另外，`Lightning`框架还提供了命令行和配置文件的方式进行模型训练与验证。读者如果想对`Lightning`的命令行与配置文件有进一步的了解，可以阅读[LightningCLI](../training/lightning_cli.md)。
+In addition, the `Lightning` framework supports training and validating models via a command line and configuration files. Readers who want to learn more about the `Lightning` CLI and configuration files can read [LightningCLI](../training/lightning_cli.md).
 ```
 
-此处，我们仅展示使用`API`的方式来进行`T2VEC`模型的训练和推理。
+Here we only show how to train and run inference for the `T2VEC` model through the `API`.
 
-首先，我们使用`TrajDL`导入数据模块`T2VECDataModuleV2`，在该模块中的`collate_function`中实现了`downsampling`和`distortion`两种样本增强的方式。
+Before building the data module, the degraded/raw trajectory pairs must be produced and persisted to disk. The cell below mirrors the pipeline of the benchmark preprocessing—each raw trajectory yields 20 degraded trajectories (5 downsampling rates × 4 perturbation rates), all tokenized through the fitted tokenizer and saved as standard `LocSeqDataset` directories—and simply runs it on the small train/val splits constructed above; to reproduce the paper, the benchmark script `scripts/benchmark/t2vec/scripts/samples.py` builds the very same paired datasets from the full Porto dataset.
 
 ```{code-cell} ipython3
-from trajdl.datasets import TrajectoryDataset
-from trajdl.datasets.modules.t2vec import T2VECDataModuleV2
+import pyarrow as pa
 
-# 将Trajectory转换为TrajectoryDataset
-train_dataset = TrajectoryDataset.init_from_trajectories(train_traj)
-val_dataset = TrajectoryDataset.init_from_trajectories(val_traj)
-test_dataset = TrajectoryDataset.init_from_trajectories(test_traj)
+from trajdl import LocSeq
+from trajdl.datasets import LocSeqDataset
+from trajdl.datasets.arrow.ext.t2vec import T2VECPairDataset
+from trajdl.ops import batch_downsample_and_distort, seed_augmentation_rng
 
-data_module = T2VECDataModuleV2(
+# Seed the shared augmentation RNG so the on-disk artifacts are reproducible (the benchmark uses the same asset seed)
+seed_augmentation_rng(42)
+
+# The same directory the T2VECDataModule cell below reads from
+dataset_folder = "output/porto"
+os.makedirs(dataset_folder, exist_ok=True)
+
+
+def tokenize_traj(traj):
+    # Merged grid tokens without BOS/EOS; traj_to_loc_seq also applies the
+    # kd-tree vocabulary remapping, so every stored token is in the vocabulary
+    return LocSeq.from_list(
+        tokenizer.traj_to_loc_seq(traj, add_bos=False, add_eos=False),
+        entity_id=traj.entity_id,
+    )
+
+
+def construct_traj_pair_dataset(split_name, traj_list):
+    """Build the tokenized src/trg LocSeqDataset pair for one split (same public API as the benchmark)."""
+    # trg dataset: tokenized raw trajectories
+    trg_ds = LocSeqDataset.init_from_seqs(tokenize_traj(traj) for traj in traj_list)
+    trg_ds.save(f"{dataset_folder}/{split_name}_trg_ds.parquet", force=True)
+
+    # src dataset: tokenized degraded trajectories; the trg_idx feature column maps
+    # each degraded trajectory back to its raw trajectory in the trg dataset
+    src_seqs, trg_idx_list = [], []
+    for traj_idx, traj in tenumerate(
+        traj_list, desc=f"degrade {split_name} trajectories"
+    ):
+        degraded_trajs = batch_downsample_and_distort(
+            seq=traj,
+            downsample_rate_list=[0, 0.2, 0.4, 0.5, 0.6],
+            keep_endpoints=True,
+            allow_empty=False,
+            distort_rate_list=[0, 0.2, 0.4, 0.6],
+            distort_radius=50.0,
+        )
+        locseqs = [tokenize_traj(degraded) for degraded in degraded_trajs]
+        src_seqs.extend(locseqs)
+        trg_idx_list.extend([traj_idx] * len(locseqs))
+
+    src_ds = LocSeqDataset.init_from_seqs(src_seqs)
+    src_ds.with_feature_table(
+        pa.table(
+            {
+                T2VECPairDataset.FEATURE_COL_TRG_IDX: pa.array(
+                    trg_idx_list, type=pa.int64()
+                )
+            }
+        )
+    )
+    src_ds.save(f"{dataset_folder}/{split_name}_src_ds.parquet", force=True)
+    print(f"{split_name}: saved {len(src_ds)} degraded / {len(traj_list)} raw trajectories")
+
+
+# Demo scale: reuse the small train/val trajectory splits built above
+construct_traj_pair_dataset("train", train_traj)
+construct_traj_pair_dataset("val", val_traj)
+```
+
+First, we use `TrajDL` to import the data module `T2VECDataModule`. This module stores degraded/raw trajectory pairs in the standard `LocSeqDataset` format (grid discretization is finished in the preprocessing stage and the token sequences are persisted to disk directly), and the collate stage only performs token-id encoding and padding.
+
+```{code-cell} ipython3
+from trajdl.datasets.modules.t2vec import T2VECDataModule
+
+# T2VECDataModule takes the src/trg LocSeqDataset directory paths produced by preprocessing
+# src_ds: degraded trajectories (the feature_table carries the trg_idx column mapping back to the raw trajectories)
+# trg_ds: raw trajectories
+data_module = T2VECDataModule(
     tokenizer=tokenizer,
-    train_table=train_dataset,
-    val_table=val_dataset,
-    test_table=test_dataset,
+    train_src_path="output/porto/train_src_ds.parquet",
+    train_trg_path="output/porto/train_trg_ds.parquet",
+    val_src_path="output/porto/val_src_ds.parquet",
+    val_trg_path="output/porto/val_trg_ds.parquet",
     train_batch_size=4,
     val_batch_size=4,
-    num_train_batches=10,
-    num_val_batches=10,
     num_cpus=-1,
-    k=2,
 )
 ```
 
 ```{note}
-1. 在上文中，我们使用了[`T2VECDataModuleV2`](../../src/trajdl/datasets/modules/t2vec.py#L195)来构建数据模块，该模块在[`collate_function`](../training/collate_function.md)中实现了样本下采样和扭曲的变换方式，在训练迭代的过程中，会在线生成对比的样本。此外，在`TrajDL`中还存在一种样本构建的方式，即离线样本构建，需要在训练之前将样本构建完毕存储到磁盘中，在训练时再从磁盘中加载样本到内存中，[`T2VECDataModule`](../../src/trajdl/datasets/modules/t2vec.py#L68)中的初始化接受的`src_path`和`trg_path`即为离线构建的对比样本在磁盘中的路径。
-2. 此处为了演示`TrajDL`中API的使用，采用了在线样本构建的`T2VECDataModuleV2`，但是在Benchmark中，为了复现论文实验效果，使用了离线样本构建的`T2VECDataModule`，具体参见T2VEC的Benchmark代码即可。
+1. `T2VECDataModule` uses the standard `LocSeqDataset` format. During preprocessing, degraded trajectory pairs (down-sampling + perturbation) are generated offline, the coordinate sequences are discretized into token sequences through the tokenizer, and everything is stored as Arrow-format `LocSeqDataset`. The collate stage only performs token-id encoding and padding, so it is extremely fast.
+2. In the benchmark reproduction scripts, data preprocessing is done by the `construct_traj_pair_dataset()` function of `scripts/benchmark/t2vec/scripts/samples.py`; each raw trajectory produces 20 degraded trajectories (5 down-sampling rates × 4 perturbation rates).
 ```
 
-执行如下代码可以得到训练数据集中第一个batch的数据
+Running the code below gives the first batch of the training dataset
 
 ```{code-cell} ipython3
 data_module.setup("fit")
@@ -297,15 +361,15 @@ next(iter(train_dataloader))
 ```
 
 ```{note}
-此处的`T2VECDataModuleV2`继承自`BaseTrajectoryDataModule`，该模块可以直接接受`TrajectoryDataset`作为初始化数据集。
+`T2VECDataModule` uses `T2VECPairDataset` internally, mapping degraded trajectories back to raw trajectories through the `trg_idx` column of the feature_table for efficient zero-copy data loading.
 ```
 
-使用`TrajDL`中的API可以直接导入模型：
+The model can be imported directly with the `TrajDL` API:
 
 ```{code-cell} ipython3
 from trajdl.algorithms.t2vec import T2VEC
 
-# 构建模型，我们使用默认参数，用户也可以根据文档修改模型的类型，比如使用GRU、LSTM等编码器
+# Build the model with default parameters; users can also change the model configuration per the documentation, e.g. using GRU or LSTM encoders
 model = T2VEC(
     embedding_dim=256,
     hidden_size=256,
@@ -316,37 +380,39 @@ model = T2VEC(
 model
 ```
 
-使用`PytorchLightning`中的`Trainer`，两行代码即可开始模型的训练，训练的结果在文件夹`lightning_logs`中。为了展示训练的流程，在此处的代码中仅训练一轮，在一轮训练结束执行，会在验证数据集`val_dataset`上进行验证。
+Using the `Trainer` from `PytorchLightning`, two lines of code are enough to start training, and the training results land in the `lightning_logs` folder. To illustrate the training flow, the code here trains for only one epoch, and at the end of the epoch validation runs on the `val_dataset`.
 
 ```{code-cell} ipython3
 import lightning as L
 
-trainer = L.Trainer(max_epochs=1, logger=False, enable_checkpointing=False)
+# The progress bar is disabled because its rich rendering breaks inside the docs-build notebook capture
+trainer = L.Trainer(
+    max_epochs=1, logger=False, enable_checkpointing=False, enable_progress_bar=False
+)
 trainer.fit(model, data_module)
 ```
 
-模型训练完成之后，即可开始在`test_dataset`上的推理，推理的代码如下：
+Once the model is trained, inference can begin. This demo data module only wires up the training and validation splits, so the inference samples are drawn from the validation dataloader:
 
 ```{code-cell} ipython3
 import torch
 
-# 先获取test_dataloader
-data_module.setup("test")
-test_dataloader = data_module.test_dataloader()
-test_sample_1 = next(iter(test_dataloader))
-test_sample_2 = next(iter(test_dataloader))
+# Draw two batches from the validation dataloader as inference inputs
+val_dataloader = data_module.val_dataloader()
+val_sample_1 = next(iter(val_dataloader))
+val_sample_2 = next(iter(val_dataloader))
 
 model.eval()
 
 with torch.inference_mode():
-    vec_1 = model(test_sample_1)
-    vec_2 = model(test_sample_2)
+    vec_1 = model(val_sample_1)
+    vec_2 = model(val_sample_2)
 
 batch_vec_1, batch_vec_2 = vec_1.detach().cpu().numpy(), vec_2.detach().cpu().numpy()
 print(batch_vec_1.shape, batch_vec_2.shape)
 ```
 
-计算两个batch中样本两两之间的轨迹相似度：
+Compute the pairwise trajectory similarities between the samples of the two batches:
 
 ```{code-cell} ipython3
 from sklearn.metrics.pairwise import euclidean_distances
@@ -355,12 +421,12 @@ print(euclidean_distances(batch_vec_1, batch_vec_2))
 ```
 
 ```{note}
-1. 此处的API调用仅展示如何使用`TrajDL`来快速开展`T2VEC`模型的训练和推理，论文中的消融实验的设计并非这样直接对测试数据进行推理后计算Embedding的相似度。
-2. 关于完整的实验，以及使用命令行和`YAML`配置文件的方式开展模型的训练和部署，可以参见 Benchmark中的内容，其中已经给出用于T2VEC复现的完整的配置文件和执行脚本，包括数据预处理、词嵌入模型预训练、模型的训练&部署、论文实验的复现（在代码中也给出了诸多灵活使用`PytorchLighting`的示例代码供以学习参考）。
+1. The API calls here only demonstrate how to use `TrajDL` to quickly train and run inference for the `T2VEC` model; the ablation studies in the paper are not designed as simply running inference on the test data and computing embedding similarities.
+2. For the complete experiments, and for training and deploying models via the command line and `YAML` configuration files, see the Benchmark section, which already provides the complete configuration files and executable scripts for the T2VEC reproduction, covering data preprocessing, word-embedding model pre-training, model training & deployment, and reproduction of the paper's experiments (the code also includes many examples of flexibly using `PytorchLighting` for you to learn from).
 ```
 
 
 ```{tip}
-1. 介绍了如果使用`TrajDL`中的`API`来进行T2VEC中数据集、tokenizer和增强样本的构建。
-2. 基于`TrajDL`快速开展T2VEC的训练和推理。
+1. Introduced how to use the `TrajDL` `API` to build the datasets, tokenizer, and augmented samples for T2VEC.
+2. Quickly ran T2VEC training and inference on top of `TrajDL`.
 ```

@@ -4,7 +4,7 @@ jupytext:
     extension: .md
     format_name: myst
     format_version: 0.13
-    jupytext_version: 1.16.4
+    jupytext_version: 1.16.6
 kernelspec:
   display_name: Python 3 (ipykernel)
   language: python
@@ -15,109 +15,229 @@ kernelspec:
 
 ```{attention}
 
-在1.0.0版本发布前，当前文档的内容可能会发生变化。
+Before the 1.0.0 release, the content of this document may change.
 
 ```
 
-TrajDL提供了一个公开数据集接口，可以帮助用户管理公开数据集，如Gowalla, porto等。用户可以通过这类接口快速下载原始数据集，`TrajDL`会构建缓存，提升后续数据集的加载效率。
+TrajDL provides a public dataset interface that helps users manage public datasets such as Gowalla and Porto. Users can quickly download the raw datasets through these interfaces, and `TrajDL` builds caches to speed up subsequent dataset loading.
 
-下面我们会介绍这些公开数据集及其使用方法。
+Below we introduce these public datasets and how to use them.
+
+The documentation build executes the code cells on this page with `n_rows`-truncated loads so the build fits memory-capped environments; the scale figures quoted in the prose describe the full demo tables, while the executed cell outputs show the truncated prefix.
 
 +++
 
-## Gowalla数据集
+## Gowalla dataset
 
-[Gowalla](https://snap.stanford.edu/data/loc-gowalla.html) 是一个基于位置的社交网络网站，用户通过签到打卡的方式分享他们的位置。用户的每次签到都会记录其签到的时刻（Timestamp）、地点（Location）和GPS位置（Point），其中每个位置都唯一的位置id。这样，在一段时间内的同一个用户的签到地点就可以构成一段位置序列数据。我们可以通过下面的方式加载原始的Gowalla数据：
+[Gowalla](https://snap.stanford.edu/data/loc-gowalla.html) is a location-based social network where users share their locations by checking in. Each check-in records the time of the check-in (Timestamp), the place (Location), and the GPS position (Point), where every location has a unique location id. In this way, one user's check-in places over a period of time form a location sequence. The raw Gowalla data can be loaded as follows:
 
 ```{code-cell} ipython3
 from trajdl.datasets.open_source.conf import GowallaDataset
 
-# 加载Gowalla数据集的元信息，打印元信息
+# Load the Gowalla dataset's metadata and print it
 gowalla = GowallaDataset()
 print(gowalla)
 
-# 以polars DataFrame的类型加载数据
-df_gowalla = gowalla.load(return_as="pl")
+# Load the data as a polars DataFrame
+df_gowalla = gowalla.load(return_as="pl", n_rows=200_000)
 df_gowalla.head()
 ```
 
-通过运行上述命令可以看到TrajDL定义的公开数据集的信息，包含数据名、数据大小、下载链接，SHA-256等信息。
+Running the command above shows the information TrajDL defines for the public dataset, including the dataset name, the data size, the SHA-256 hash, and the repository locations on the two hubs (HuggingFace / ModelScope-CN).
 
-`return_as`参数可以控制`load`方法返回的数据类型，可以是`polars.DataFrame`（默认，适合高性能数据处理的场景）， `pandas.DataFrame`（适合于现有科学计算和数据分析工具兼容的场景），`pyarrow.Table`（适合高效的数据存储、读取和传输的场景）。三者之间可以通过简单的命令进行转换，用户根据自己的需求可自行选择返回的类型。
+The `return_as` parameter controls the data type returned by the `load` method: `polars.DataFrame` (the default, suited to high-performance data processing) or `pyarrow.Table` (suited to efficient data storage, reading, and transfer). These two forms are the whole TrajDL table surface, and they convert into one another with a single zero-copy call — `df.to_arrow()` from polars, `pl.from_arrow(table)` the other way — so users can pick the return type that fits their needs.
 
 +++
 
-## Porto数据集
+## Porto dataset
 
-[Porto](https://www.kaggle.com/datasets/crailtap/taxi-trajectory)数据集收集了在葡萄牙波尔图市运行的442辆出租车的全年轨迹（2013年7月1日至2014年6月30日）。我们可以通过下面的方式加载原始的Porto数据集:
+The [Porto](https://huggingface.co/datasets/Davidham3/Porto_Taxi_Trajectory) dataset collects the full-year trajectories (2013-7-1 to 2014-6-30) of 442 taxis running in the city of Porto, Portugal. The original Kaggle dataset link is now dead (404); `TrajDL` serves the same data hub-only from the HuggingFace / ModelScope dual hubs (repo `Davidham3/Porto_Taxi_Trajectory`; see below for switching the download source). The raw Porto dataset can be loaded as follows:
 
 ```{code-cell} ipython3
 from trajdl.datasets.open_source.conf import PortoDataset
 
-# 加载Porto数据集元信息并打印
+# Load the Porto dataset's metadata and print it
 porto = PortoDataset()
 print(porto)
 
-# 以polars.DataFrame的形式返回，展示前两行
-df_porto = porto.load(return_as="pl")
+# Return as a polars.DataFrame and show the first two rows
+df_porto = porto.load(return_as="pl", n_rows=200_000)
 df_porto.head(2)
 ```
 
-该原始数据各字段的含义如下:
-|列名|数据类型|含义|
+The meaning of each field of the raw data is as follows:
+|Column|Type|Description|
 |-------|------|-----|
-|TRIP_ID|String|每次行程的唯一标识|
-|CALL_TYPE|Char|标识此服务的方式，为如下三者之一:<br> &nbsp; 1. "A": 该行程从中心调度<br> &nbsp; 2. "B": 该行程要求特定站点的出租车<br> &nbsp; 3. "C": "其他"|
-|ORIGIN_CALL|Integer|每个电话号码的唯一标识符，该电话号码至少请求过一次服务。如果CALL_TYPE=’A’，则表示行程的客户|
-|ORIGIN_STAND|Integer|出租车站的唯一标识。如果CALL_TYPE="B"，则表示行程的起点|
-|TAXI_ID|Integer|每个行程出租车司机的唯一标识|
-|TIMESTAMP|Integer|Unix时间戳，以秒为单位，表示该行程的开始时间|
-|DAYTYPE|char|该行程开始时的日期类型，为如下三者之一: <br> &nbsp; 1. "B": 该形成在假日或其他特殊日期开始<br> &nbsp; 2. "C": 该行程在类型B的前一天开始<br> &nbsp; 3. "C": 其他(正常日、工作日、周末)
-|MISSING_DATE|Boolean|当形成采集到的GPS数据流完整时，该值为FALSE;否则为TRUE|
-|POLYLINE|String|GPS坐标列表字符串(WGS84坐标系)，字符串的开头和结尾用"["和"]"标识|
+|TRIP_ID|String|Unique identifier of each trip|
+|CALL_TYPE|Char|Identifies how this service was called, one of three values:<br> &nbsp; 1. "A": the trip was called from the central dispatcher<br> &nbsp; 2. "B": the trip requested a taxi at a specific stand<br> &nbsp; 3. "C": "other"|
+|ORIGIN_CALL|Integer|Unique identifier of a phone number that requested the service at least once. If CALL_TYPE='A', it identifies the customer of the trip|
+|ORIGIN_STAND|Integer|Unique identifier of a taxi stand. If CALL_TYPE="B", it identifies the starting point of the trip|
+|TAXI_ID|Integer|Unique identifier of the taxi driver of each trip|
+|TIMESTAMP|Integer|Unix timestamp in seconds indicating the start time of the trip|
+|DAY_TYPE|Char|Type of day at the start of the trip, one of three values: <br> &nbsp; 1. "B": the trip starts on a holiday or other special day<br> &nbsp; 2. "C": the trip starts on the day before a type-B day<br> &nbsp; 3. "C": other (normal day, weekday, weekend)
+|MISSING_DATA|Boolean|The value is FALSE when the GPS data stream collected for the trip is complete; otherwise it is TRUE|
+|POLYLINE|String|String representation of the list of GPS coordinates (WGS84 coordinate system), with the string delimited by "[" and "]" at the beginning and the end|
 
 +++
 
-## 自定义数据集管理
+## Foursquare NYC / TKY datasets
 
-为了避开部分区域的网络限制，`TrajDL`支持用户自己下载公开数据集后通过接口加载到`TrajDL`中。`TrajDL`提供了3种方法来实现这个需求，下面我们会以Gowalla数据集为例介绍这几种方法。
+The TSMC2014 dataset from Foursquare contains user check-in records for two cities, New York (NYC) and Tokyo (TKY), and is the common benchmark data for next-location-prediction algorithms such as TALE and CTLE. `TrajDL` provides one dataset class per city; the two share the same raw zip file:
 
-### 方法1，修改环境变量
+```{code-cell} ipython3
+from trajdl.datasets.open_source import FoursquareNYCDataset, FoursquareTKYDataset
 
-用户可以自行寻找下载速度较快的网站，并获得原始数据集的下载链接，比如`https://xxxxxx/datasets/loc-gowalla_totalCheckins.txt.gz`。每个公开数据集的url都有一个环境变量可以设置，`GowallaDataset`的环境变量名是`GOWALLA_URL`，可以通过下面的命令设置环境变量：
+ds = FoursquareNYCDataset()
+df_nyc = ds.load(return_as="pl", n_rows=200_000)
+df_nyc.head()
+```
+
+`TrajDL` returns a **faithful transformation of the raw public data**: only dtype normalization is applied, with no filtering or interpretation at all (the hub layer follows the "raw data distribution" principle, with the same semantics as Gowalla / Porto). The TALE paper's preprocessing rules (a POI must be visited by at least 5 distinct users, a user must have at least 10 check-ins, plus 9 users additionally removed by the authors) are algorithm-level preprocessing and are applied by the TALE benchmark reproduction pipeline `python/trajdl/datasets/open_source/tale_reproduction.py` on top of the raw cache — the results match the authors' published `nyc.h5` / `tky.h5` row by row (NYC: 1,077 users / 3,908 POIs / 82,091 check-ins; TKY: 2,290 users / 7,057 POIs / 389,063 check-ins).
+
+The raw data has 227,428 rows (NYC) / 573,703 rows (TKY); the meaning of each field is as follows:
+|Column|Type|Description|
+|-------|------|-----|
+|user_id|Int64|user id|
+|poi_id|String|hex id of the Foursquare venue|
+|category_id|String|hex id of the venue category|
+|category_name|String|venue category name|
+|lat / lng|Float64|latitude / longitude of the venue|
+|tz_offset_min|Int32|time-zone offset of the check-in location (minutes)|
+|utc_time|String|check-in time (UTC, raw text preserved, not parsed)|
+
+`FoursquareTKYDataset` is used in exactly the same way and returns the TKY city data.
+
++++
+
+## Foursquare JKT / IST datasets
+
+The TIST2015 global dataset from Foursquare (2012-04 to 2014-01, 4,838,473 raw check-ins / 3,680,126 venues in total) covers the two cities of Jakarta (JKT) and Istanbul (IST) and is also benchmark data from the TALE paper. `TrajDL` provides one dataset class per city; the two share the same raw zip file:
+
+```{code-cell} ipython3
+from trajdl.datasets.open_source import FoursquareISTDataset, FoursquareJKTDataset
+
+ds = FoursquareJKTDataset()
+df_jkt = ds.load(return_as="pl", n_rows=200_000)
+df_jkt.head()
+```
+
+`TrajDL` returns a **faithful transformation of the raw public data**: the TIST2015 check-in file is global (the two cities share the same raw cache); the global check-in table is kept row by row (including rows whose timestamps cannot be parsed), and coordinate/category attributes are filled in by joining the authors' published POI table on poi_id (the check-in file itself carries no coordinates). The TALE paper's city extraction (the circle reverse-fitted in exp9) and filtering rules are algorithm-level preprocessing and are applied by `python/trajdl/datasets/open_source/tale_reproduction.py`: consistency with the authors' published `jkt.h5` / `ist.h5` is only statistical rather than row by row (row-count deviation +0.22% / +1.90%, POI-set Jaccard 0.9865 / 0.9468; JKT: 8,798 users / 13,200 POIs / 537,982 check-ins, IST: 29,539 users / 22,037 POIs / 2,197,543 check-ins). To reproduce the authors' published data exactly, use the authors' h5 files.
+
+The raw data has 33,263,633 rows; the meaning of each field is as follows:
+|Column|Type|Description|
+|-------|------|-----|
+|user_id|Int64|user id|
+|poi_id|String|hex id of the Foursquare venue|
+|utc_time|String|check-in time (UTC, raw text preserved, not parsed)|
+|tz_offset_min|Int64|time-zone offset of the check-in location (minutes)|
+|lat / lng|Float64|latitude / longitude of the venue (filled in by joining the POI table)|
+|category_name|String|venue category name (the TIST2015 raw data has no per-entry category id)|
+|country|String|country code where the venue is located|
+
+`FoursquareISTDataset` is used in exactly the same way and returns the IST city data.
+
++++
+
+## UniTE Chengdu / Xian road-network datasets
+
+[UniTE](https://arxiv.org/abs/2407.12550) (TKDE'25) provides **road-network-matched** trajectory data for the two cities of Chengdu and Xian (processed by the authors in cooperation with Didi; not raw GPS). `TrajDL` stores it as **multi-table h5**, one dataset class per city, and the caching-layer principle is **as raw as possible**: every h5 table is faithfully dumped to parquet (column sets, row order, and dtypes untouched), with no splitting/filtering/resampling; sample construction is always done at the benchmark layer (`scripts/benchmark/common/scripts/samples.py`). The one structural normalization is the `trips` table's storage shape: the h5 stores it point-grain (one row per GPS point), but its explicit `trip` + `seq_i` keys declare the trip as the record, so the cache stores **one row per trip** with list columns — `seq` (a list of `[longitude, latitude]` pairs), `time` (`timestamp[ns]`), `road` (`int64`) and `road_prop` (`double`), every field non-nullable (both cities measured null-free). `seq_i` is a pure within-trip order key and is replaced by the list index; the stored point order is the contract. Reading `table="trips"` therefore returns one row per trip (chengdu: 140,000 rows).
+
+```{code-cell} ipython3
+from trajdl.datasets.open_source.conf import UniteChengduDataset, UniteXianDataset
+
+ds = UniteChengduDataset()
+# Multi-table dataset: select the table to load with the table= parameter
+df_trips = ds.load(return_as="pl", table="trips", n_rows=200_000)
+df_trips.head()
+```
+
+The table set of each city is as follows (secondary tables are read with `load(table="trip_info")` etc.):
+
+| City | Tables | Scale |
+|-------|------|-----|
+| chengdu | `trips` / `trip_info` / `road_info` / `network_info` / `pois` | 140,000 trips / 18,832,411 points / 4,315 roads / 8,276+ drivers (2018-09-29 ~ 10-10) |
+| xian | `trips` / `trip_info` / `road_info` / `pois` | 110,000 trips / 9,514,287 points (the release version has no `network_info` table) |
+
+The **POI/road embedding tables** of both cities are also provided (shared by the TransferTraj / TrajMamba pre-training, containing the two tables `road_embed` and `poi_embed`):
+
+```{code-cell} ipython3
+from trajdl.datasets.open_source.conf import UniteChengduEmbeddingDataset, UniteXianEmbeddingDataset
+
+emb = UniteChengduEmbeddingDataset()
+df_road_embed = emb.load(return_as="pl", table="road_embed")
+```
+
+`UniteXianDataset` / `UniteXianEmbeddingDataset` are used in exactly the same way. These two cities are the benchmark data for TrajDL's evaluation framework (the UniTE downstream 4 tasks) and for the road-network-branch algorithms (TrajMamba, TransferTraj).
+
+In the UniTE benchmark, the location vocabularies of both branches (grid cells and roads) are fitted over the location sets of the train + valid + test splits (transductive; labels are never read), the same semantics as the authors building embedding rows for the whole location space; the only difference is that the embedding rows the authors build for cells/roads that never appear in any trip are not built by TrajDL.
+
+## WorldTrace dataset
+
+[UniTraj](https://arxiv.org/abs/2502.13587) (NeurIPS 25) releases **WorldTrace**: 2.45 M map-matched trajectories (~880 M processed points, 70 countries) built from GPS-Trace and ports. The authors publish it on both hubs as `OpenTrace/WorldTrace`, and `TrajDL` ships a dataset class for exactly that hub face: two release archives, per-file size + SHA-256 pins (cross-checked identical between HuggingFace and ModelScope), and a Parquet cache that parses the archive payloads without filtering or feature engineering.
+
+| Table | Raw file | Layout | Scale |
+|-------|----------|--------|-------|
+| `trajectory` (primary) | `Trajectory.zip` | one CSV per trajectory: `time`, raw/matched coordinates, `osm_way_id`, `matched_distance`, `matched_type` | 2,451,299 files / ~880 M points (cached **one row per trajectory** — the corpus's semantic unit — with the point sequence in list columns: `seq`/`matched_seq` as longitude-first `[longitude, latitude]` pair lists, `time`/`altitude`/`osm_way_id`/`matched_distance`/`matched_type` as lists, joined to `meta` by `file`; exploding points is the cheap load-time step) |
+| `meta` | `Meta.zip` | one GPS-Trace metadata JSON per trajectory | 2,451,299 files (cached verbatim as `file` / `json` text — the export's field schema varies per file, reading fields stays the consumer's `json.loads`) |
+
+The two tables join on the `file` column (the numeric corpus file stem). Because the materialized tables run to tens of GB, `cache()` builds each archive through a segmented parallel pipeline — the zip central directory is planned into contiguous member-range tasks, worker processes parse them with `pyarrow.csv` into frozen-schema Arrow batches, and one background ParquetWriter per table consumes the results in strict archive order (row order == zip member order by construction; two builds are byte-identical). The whole-corpus content pins were harvested on a corpus-sized machine against this artifact and live in `WorldTraceDataset.mmh3_tables`.
+
+```python
+# Sizes below are why this section is not an executing code-cell: the first
+# load() downloads ~35 GB of archives.
+from trajdl.datasets.open_source import WorldTraceDataset
+
+ds = WorldTraceDataset()
+ds.download()  # TRAJDL_DATASET_SOURCE=huggingface|modelscope picks the hub
+df = ds.load(n_rows=1_000)  # trajectory table, one row per trajectory
+meta = ds.load(table="meta", n_rows=10)
+```
+
+The published `trajectory_sample.csv` at the hub repo root is a window onto the corpus — byte-identical to the entry `data/yuanshao/OpenTrace/Trajectory/7635833.csv` inside the digest-pinned `Trajectory.zip` — which is what the unitraj benchmark's conversion-calibration tests bridge against (see `scripts/benchmark/unitraj/README.md`).
+
++++
+
+## Download source selection (HuggingFace / ModelScope-CN)
+
+`TrajDL`'s public datasets are downloaded only from the two hubs [HuggingFace](https://huggingface.co) and [ModelScope](https://modelscope.cn) (**hub-only distribution**; direct raw-URL links have been deprecated). The files in the two hubs' repositories are byte-identical, and integrity is guaranteed by SHA-256 verification. The library deliberately does no automatic multi-source fallback, so the data provenance of an experiment stays fixed and reproducible.
+
+### Method 1: switch the download source via an environment variable
+
+The download source defaults to `huggingface`. If your network environment cannot reach HuggingFace directly (e.g. behind a network firewall), you can switch to ModelScope, which is reachable from domestic networks:
 
 ```bash
-export GOWALLA_URL=https://xxxxxx/datasets/loc-gowalla_totalCheckins.txt.gz
+export TRAJDL_DATASET_SOURCE=modelscope
 ```
 
-然后再运行`TrajDL`相关的代码，比如
+If you prefer a HuggingFace mirror site, you can also configure it:
+
+```bash
+export HF_ENDPOINT=https://hf-mirror.com
+```
+
+Then run your `TrajDL` code as usual, for example
 
 ```python
 from trajdl.datasets.open_source.conf import GowallaDataset
 
 ds = GowallaDataset()
-ds.load(return_as="pd").head()
+ds.load(return_as="pl", n_rows=200_000).head()
 ```
 
-`TrajDL`会读取环境变量并自动设置`URL`为环境变量里面指定的`URL`。
-
-### 方法2，修改数据集的默认url
-
-和上面的方法差不多，只不过`URL`是配置在代码内部。
+### Method 2: specify the download source explicitly in code
 
 ```python
 from trajdl.datasets.open_source.conf import GowallaDataset
 
-gowalla_url = "https://xxxxxx/datasets/loc-gowalla_totalCheckins.txt.gz"
-
 ds = GowallaDataset()
-ds.set_url(gowalla_url)
-ds.load(return_as="pd").head()
+ds.load(return_as="pl", source="modelscope", n_rows=200_000).head()
 ```
 
-### 方法3，用户自行下载数据集之后通过接口配置
+The `source` parameter has higher priority than the `TRAJDL_DATASET_SOURCE` environment variable and supports only the two values `huggingface` and `modelscope`.
 
-用户先将数据集下载到任意一个目录，比如`datasets/loc-gowalla_totalCheckins.txt.gz`，然后通过下面的代码就可以加载数据了。
+### Method 3: offline loading after downloading the dataset yourself
+
+First download the dataset to any directory, e.g. `datasets/loc-gowalla_totalCheckins.txt.gz`, and then you can load the data with the code below.
 
 ```python
 from trajdl.datasets.open_source.conf import GowallaDataset
@@ -125,44 +245,39 @@ from trajdl.datasets.open_source.conf import GowallaDataset
 original_dataset_path = "datasets/loc-gowalla_totalCheckins.txt.gz"
 
 ds = GowallaDataset()
-ds.load(return_as="pd", original_dataset_path=original_dataset_path).head()
+ds.load(return_as="pl", original_dataset_path=original_dataset_path, n_rows=200_000).head()
 ```
-
-目前`TrajDL`支持的公开数据集的环境变量定义如下：
-| Dataset | Env         |
-|---------|-------------|
-| Gowalla | GOWALLA_URL |
-| Porto   | PORTO_URL   |
 
 ```{note}
 
-1. 推荐用户使用前两种方式，这两种方式适合用户有自己的数据管理系统，比如用户所在实验室或者企业有可以提供HTTP服务的存储工具，用户可以通过`URL`快速拉取数据集。这种方式在基于`Docker`的运行环境里面，优势比较明显。
-2. `TrajDL`的代码里面配置了公开数据集的默认URL和SHA-256的值，用户需要下载相同的数据集才能正常使用上述两种方法完成数据加载。
+1. Datasets are cached under `~/.cache/trajdl/dataset/`, and the hub SDKs' download caches are redirected to `~/.cache/trajdl/hub/`, so no double storage is produced.
+2. After a download completes, the file size and SHA-256 are verified; if verification fails, the corrupted file is deleted and an error is raised whose message includes the expected/actual hash values and recovery suggestions.
+3. Behind a network firewall, `export TRAJDL_DATASET_SOURCE=modelscope` is recommended (the ModelScope-CN mirror is reachable from domestic networks).
 ```
 
 +++
 
-## 公开数据集如何转换为LocSeq或Trajectory
+## Converting public datasets to LocSeq or Trajectory
 
-`TrajDL`的基础数据结构是`LocSeq`和`Trajectory`，用户在加载了公开数据集后，自己会进行一些数据处理，当数据都被处理好后就可以转换为`LocSeq`或`Trajectory`了，供后续使用。
+The base data structures of `TrajDL` are `LocSeq` and `Trajectory`. After loading a public dataset, users usually run some data processing of their own; once the data has been fully processed, it can be converted into `LocSeq` or `Trajectory` for downstream use.
 
 +++
 
-### 将Gowalla转换为LocSeq和LocSeqDataset
+### Converting Gowalla to LocSeq and LocSeqDataset
 
 ```{code-cell} ipython3
-# 我们要用Polars的API进行数据处理
+# We will use the Polars API for data processing
 import polars as pl
 
-from trajdl.datasets import LocSeq
+from trajdl import LocSeq
 from trajdl.datasets.open_source.conf import GowallaDataset
 
-df = GowallaDataset().load()
+df = GowallaDataset().load(n_rows=200_000)
 df.head()
 ```
 
 ```{code-cell} ipython3
-# 将check_in的时间按天划分，1个用户1天的位置组成1条位置序列
+# Split the check-in times by day: 1 user's locations within 1 day form 1 location sequence
 df_locseqs = (
     df
     .with_columns(pl.col("check_in_time").dt.strftime("%Y%m%d").alias("ds"))
@@ -174,21 +289,22 @@ df_locseqs.head()
 ```
 
 ```{code-cell} ipython3
-# 取其中的前10条序列，构造List[LocSeq]和LocSeqDataset
+# Take the first 10 sequences and construct List[LocSeq] and LocSeqDataset
 
-from trajdl.datasets import LocSeq, LocSeqDataset
+from trajdl import LocSeq
+from trajdl.datasets import LocSeqDataset
 
-# 遍历dataframe的前10行，将其转换为LocSeq，entity_id设定为用户id
+# Iterate over the first 10 rows of the dataframe, convert each into a LocSeq, and set entity_id to the user id
 locseqs = []
 for user_id, _, loc_seq in df_locseqs.head(10).iter_rows():
-    locseqs.append(LocSeq(seq=loc_seq, entity_id=user_id))
+    locseqs.append(LocSeq.from_list(seq=loc_seq, entity_id=user_id))
 locseqs
 ```
 
-然后将其转换为LocSeqDataset
+Then convert it into a LocSeqDataset
 
 ```{code-cell} ipython3
-ds = LocSeqDataset.init_from_loc_seqs(locseqs)
+ds = LocSeqDataset.init_from_seqs(locseqs)
 ds
 ```
 
@@ -200,30 +316,31 @@ ds.schema()
 ds.seq
 ```
 
-### 将Porto转换为Trajectory和TrajectoryDataset
+### Converting Porto to Trajectory and TrajectoryDataset
 
-`TrajectoryDataset`同理通过上述方法构建，我们以`Porto`数据集为例。
+`TrajectoryDataset` is built with the same approach; we use the `Porto` dataset as an example.
 
 ```{code-cell} ipython3
 from trajdl.datasets.open_source.conf import PortoDataset
 
-df = PortoDataset().load()
+df = PortoDataset().load(n_rows=200_000)
 df.head(2)
 ```
 
 ```{code-cell} ipython3
-from trajdl.datasets import Trajectory, TrajectoryDataset
+from trajdl import CoordinateSystem, Trajectory
+from trajdl.datasets import TrajectoryDataset
 ```
 
 ```{code-cell} ipython3
 trajs = []
 for polyline in df.head(10)["POLYLINE"]:
-    trajs.append(Trajectory(seq=polyline.to_numpy()))
-trajs
+    trajs.append(Trajectory.from_numpy(polyline.to_numpy(), CoordinateSystem.Wgs84))
+trajs[:2]
 ```
 
 ```{code-cell} ipython3
-ds = TrajectoryDataset.init_from_trajectories(trajs)
+ds = TrajectoryDataset.init_from_seqs(trajs)
 ds
 ```
 
@@ -233,6 +350,6 @@ ds.schema()
 
 ```{tip}
 
-本文介绍了`TrajDL`里面管理的公开数据集，以及如何将公开数据集转换成`BaseSeq`与`BaseArrowDataset`。用户在使用自己的数据集的时候也可以通过`BaseSeq`实现`BaseArrowDataset`的轻松构建。
+This section covered the public datasets managed by `TrajDL` and how to convert a public dataset into `BaseSeq` and `BaseArrowDataset`. When working with your own data, you can likewise build a `BaseArrowDataset` with ease through `BaseSeq`.
 
 ```

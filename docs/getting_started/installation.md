@@ -1,17 +1,27 @@
 # Installation
 
-## 环境准备
+## Environment Setup
 
-当前版本的`TrajDL` **只支持Linux (x86_64)** 的系统，其他操作系统暂未提供支持。
+The current version of `TrajDL` **only supports Linux (x86_64)**; other operating systems are not yet supported.
 
-`TrajDL`支持`Python 3.10, 3.11, 3.12`。
+`TrajDL` supports `Python 3.10, 3.11, 3.12`.
 
-安装`TrajDL`之前，用户需要自行安装`Pytorch`，最低版本是2.0.0，CPU版本还是GPU版本用户自行选择。可以通过这个链接安装`Pytorch`：[PyTorch Installation Guide](https://pytorch.org/get-started/locally/)
+The `cpu`/`cu118`/`cu124` extras install `PyTorch` for the matching hardware, and each extra pins `torch==2.6.0` exactly (`cu118`/`cu124` correspond to CUDA 11.8/12.4 respectively). If you skip the extras and install `PyTorch` yourself, the version must match `torch==2.6.0`; whether to use the CPU or GPU build is up to you. You can install `PyTorch` from the [PyTorch Installation Guide](https://pytorch.org/get-started/locally/).
 
-## 安装方法
+## Installation Methods
 
-直接通过`pip`安装即可。
+General users can simply install with `pip`.
 
 ```bash
 pip install trajdl
 ```
+
+```{note}
+
+The latest version on the public PyPI channel is currently `0.1.0`, and `pip install trajdl` installs that version; this repository's current version `0.2.0` has not been published to any public channel — to install `0.2.0`, follow the "Local Build of This Repository's Development Version" section of the README to build and install locally. `0.2.0` dataset downloads go through the HuggingFace / ModelScope dual hubs (hub-only distribution); install the `hf` or `ms` extra as needed (e.g. `pip install 'trajdl[hf]'`).
+
+```
+
+## Verifying the Checkout
+
+Anyone who cloned the repository can re-run its contract gates on their own machine with `bash verify.sh` from the repository root; the README's Reproducibility section lists the gates it executes and how to read the summary.
