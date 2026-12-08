@@ -93,9 +93,13 @@ macro_rules! impl_py_methods_for_container {
                 Ok(self.0.get_ts_seq()?)
             }
 
+            /// Contract C3 / G7: a `ts_seq` must have exactly one timestamp per
+            /// point; a length mismatch raises `ValueError` (assert policy).
             #[setter]
-            fn set_ts_seq(&mut self, ts_seq: Option<Vec<i64>>) {
-                self.0.set_ts_seq(ts_seq)
+            fn set_ts_seq(&mut self, ts_seq: Option<Vec<i64>>) -> PyResult<()> {
+                crate::sequence::base::check_ts_seq_len(&ts_seq, self.0.seq.len())?;
+                self.0.set_ts_seq(ts_seq);
+                Ok(())
             }
 
             // 插入额外的方法
@@ -115,7 +119,7 @@ impl_py_methods_for_container!(PyLocSeq, {
         Self(Default::default())
     }
 
-    /// TODO: fix this comment. Build from a Python `List[str]`
+    /// Build from a Python `List[str]`
     ///
     /// Parameters
     /// ----------
@@ -124,6 +128,10 @@ impl_py_methods_for_container!(PyLocSeq, {
     ///
     /// entity_id: Optional[str]
     ///     Trajectory id
+    ///
+    /// ts_seq: Optional[Sequence[int]]
+    ///     Timestamp sequence; when passed it must have the same length as
+    ///     `seq` and be non-decreasing, otherwise an InvalidParams error is raised
     ///
     /// Returns
     /// ----------
@@ -152,7 +160,7 @@ impl_py_methods_for_container!(PyLocSeq, {
             for window in ts_seq_vec.windows(2) {
                 if window[0] > window[1] {
                     return Err(TrajDLError::InvalidParams(
-                        "'ts_seq' should be a monotonically increasing List[int].".to_string(),
+                        "'ts_seq' should be a non-decreasing List[int].".to_string(),
                     )
                     .into());
                 }
@@ -234,9 +242,14 @@ impl_py_methods_for_container!(PyLocSeq, {
         Ok(self.0.seq.clone())
     }
 
+    /// Contract C3 / G7: replacing the location sequence must keep
+    /// `len(ts_seq) == len(seq)`; a mismatch raises `ValueError` (assert
+    /// policy) and leaves the container unchanged.
     #[setter]
-    fn set_seq(&mut self, seq: Vec<Option<String>>) {
+    fn set_seq(&mut self, seq: Vec<Option<String>>) -> PyResult<()> {
+        crate::sequence::base::check_ts_seq_len(&self.0.meta.ts_seq, seq.len())?;
         self.0.seq = seq;
+        Ok(())
     }
 
     fn __getitem__(&self, idx: i64) -> PyResult<Option<String>> {
@@ -278,8 +291,10 @@ impl_py_methods_for_container!(PyLocSeq, {
     }
 
     fn __setstate__(&mut self, state: Vec<u8>) -> PyResult<()> {
-        self.0 = bincode::deserialize(&state)
+        let deserialized: LocSeq = bincode::deserialize(&state)
             .map_err(|e| TrajDLError::DataConvertionError(e.to_string()))?;
+        deserialized.validate()?;
+        self.0 = deserialized;
         Ok(())
     }
 });
@@ -468,8 +483,10 @@ impl_py_methods_for_container!(PyTrajectory, {
     }
 
     fn __setstate__(&mut self, state: Vec<u8>) -> PyResult<()> {
-        self.0 = bincode::deserialize(&state)
+        let deserialized: Trajectory = bincode::deserialize(&state)
             .map_err(|e| TrajDLError::DataConvertionError(e.to_string()))?;
+        deserialized.validate()?;
+        self.0 = deserialized;
         Ok(())
     }
 

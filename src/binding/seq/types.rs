@@ -25,6 +25,7 @@ use crate::{
     },
     err::TrajDLError,
     sequence::{
+        base::SequenceMeta,
         loc::container::LocSeq,
         point::container::Trajectory,
         traits::{LocSequence, PointSequence},
@@ -150,6 +151,18 @@ impl<'a> PointSequence for PyTrajectoryType<'a> {
             PyTrajectoryType::Container(seq) => seq.0.len(),
             PyTrajectoryType::View(seq) => seq.view.len(),
             PyTrajectoryType::Py(seq) => seq.len(),
+        }
+    }
+
+    /// Route the metadata read to the underlying sequence: containers and
+    /// Arrow views read their metadata directly (no coordinate copy); raw
+    /// `List[List[float]]` inputs fall back to the default extraction and
+    /// yield all-`None` metadata.
+    fn read_meta(&self) -> Result<SequenceMeta, TrajDLError> {
+        match self {
+            PyTrajectoryType::Container(seq) => seq.0.read_meta(),
+            PyTrajectoryType::View(seq) => seq.view.read_meta(),
+            PyTrajectoryType::Py(_) => <Self as PointSequence>::read_meta(self),
         }
     }
 

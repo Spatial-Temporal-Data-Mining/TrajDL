@@ -174,14 +174,11 @@ impl_sequence_methods_for_view!(PyLocSeqView, {
 
 impl_sequence_methods_for_view!(PyTrajectoryView, {
     #[new]
-    #[pyo3(signature = (table, idx, coord_system=None))]
-    fn new(
-        table: &Bound<'_, PyAny>,
-        idx: usize,
-        coord_system: Option<CoordinateSystem>,
-    ) -> PyResult<Self> {
+    #[pyo3(signature = (table, idx, coord_system))]
+    fn new(table: &Bound<'_, PyAny>, idx: usize, coord_system: CoordinateSystem) -> PyResult<Self> {
+        // The coordinate system is mandatory: a view over raw coordinate
+        // numbers never guesses a system (missing / None raises TypeError).
         let x = table.clone().unbind();
-        let coord_system = coord_system.unwrap_or(CoordinateSystem::Wgs84);
         Ok(PyTrajectoryView {
             table: x,
             idx: idx,
