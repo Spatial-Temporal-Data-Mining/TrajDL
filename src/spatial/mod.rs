@@ -13,6 +13,7 @@
 // limitations under the License.
 
 pub mod coord;
+pub mod distance;
 pub mod grid;
 pub mod region;
 pub mod traits;

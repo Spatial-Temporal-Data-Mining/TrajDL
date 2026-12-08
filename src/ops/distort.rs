@@ -72,7 +72,13 @@ pub fn distort<T: PointSequence>(
         }
     });
 
-    Ok(Trajectory::from_iter(result, coord_system))
+    // Length-preserving op: the whole metadata is carried over unchanged
+    // (contract C3); only the coordinate values are distorted.
+    Ok(Trajectory::with_meta(
+        result.collect(),
+        coord_system,
+        super::all_meta(seq)?,
+    )?)
 }
 
 // =============================================================================
@@ -88,7 +94,7 @@ pub fn downsample_and_distort<T: PointSequence>(
     distort_radius: f64,
 ) -> Result<Trajectory, TrajDLError> {
     Ok(distort(
-        &downsampling(seq, downsampling_rate, keep_endpoints, allow_empty)?,
+        &downsampling(seq, downsampling_rate, keep_endpoints, allow_empty, 0)?,
         distort_rate,
         distort_radius,
     )?)
@@ -232,7 +238,13 @@ pub fn truncated_gaussian_distort<T: PointSequence>(
         }
     });
 
-    Ok(Trajectory::from_iter(result, coord_system))
+    // Length-preserving op: the whole metadata is carried over unchanged
+    // (contract C3); only the coordinate values are distorted.
+    Ok(Trajectory::with_meta(
+        result.collect(),
+        coord_system,
+        super::all_meta(seq)?,
+    )?)
 }
 
 // =============================================================================
@@ -308,7 +320,13 @@ pub fn gaussian_distort<T: PointSequence>(
         }
     });
 
-    Ok(Trajectory::from_iter(result, coord_system))
+    // Length-preserving op: the whole metadata is carried over unchanged
+    // (contract C3); only the coordinate values are distorted.
+    Ok(Trajectory::with_meta(
+        result.collect(),
+        coord_system,
+        super::all_meta(seq)?,
+    )?)
 }
 
 #[cfg(test)]

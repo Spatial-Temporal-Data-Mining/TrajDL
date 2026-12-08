@@ -18,6 +18,7 @@ use serde::Serialize;
 use crate::err::TrajDLError;
 use crate::sequence::traits::PointSequence;
 use crate::spatial::coord::Coordinate;
+use crate::spatial::coord::CoordinateSystem;
 use crate::spatial::coord::GridCoord;
 use crate::spatial::region::RectangleBoundary;
 use traj_dist_rs::traits::AsCoord;
@@ -73,6 +74,38 @@ impl SimpleGridSystem {
 
     pub fn len(&self) -> usize {
         (self.num_x_grids * self.num_y_grids) as usize
+    }
+
+    /// Build a grid from a boundary with cell sizes given in kilometers
+    ///
+    /// Follows the gmvsae benchmark convention (`height2lat` / `width2lng` in
+    /// `scripts/benchmark/gmvsae/scripts/samples.py`):
+    /// `step_y = height_km / 110.574` and `step_x = width_km / 111.320 / 0.99974`.
+    ///
+    /// Cell counts use **floor+1** semantics: `num = floor(span / step) + 1`, so an
+    /// exactly-integer span yields one extra cell (unlike [`SimpleGridSystem::new`],
+    /// which uses `ceil`). The grid is row-major (`column_major = false`).
+    pub fn from_km(boundary: RectangleBoundary, height_km: f64, width_km: f64) -> Self {
+        let step_y = height_km / 110.574;
+        let step_x = width_km / 111.320 / 0.99974;
+        let min_x = boundary.min_point.x();
+        let min_y = boundary.min_point.y();
+        let max_x = boundary.max_point.x();
+        let max_y = boundary.max_point.y();
+        let num_x_grids = ((max_x - min_x) / step_x).floor() as i64 + 1;
+        let num_y_grids = ((max_y - min_y) / step_y).floor() as i64 + 1;
+        Self {
+            boundary,
+            step_x,
+            step_y,
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+            num_x_grids,
+            num_y_grids,
+            column_major: false,
+        }
     }
 
     pub fn in_boundary<C: AsCoord>(&self, coord: &C) -> bool {
@@ -305,6 +338,76 @@ impl SimpleGridSystem {
         }
         out
     }
+
+    /// Enumerate all adjacent cell id pairs (8-neighborhood, each unordered pair once)
+    ///
+    /// Four segments are emitted in order: vertical `(x, y) -> (x, y+1)`, horizontal
+    /// `(x, y) -> (x+1, y)`, diagonal `(x, y) -> (x+1, y+1)` and anti-diagonal
+    /// `(x, y) -> (x+1, y-1)`. Ids follow the current `column_major` setting via
+    /// `locate_by_grid_coordinate`. For an `nx x ny` grid the count is
+    /// `nx*(ny-1) + ny*(nx-1) + 2*(nx-1)*(ny-1)`; pairs are unique and never self-loops.
+    pub fn adjacent_cell_pairs(&self) -> Vec<(i64, i64)> {
+        let mut pairs = Vec::new();
+        let nx = self.num_x_grids;
+        let ny = self.num_y_grids;
+        // Segment 1: vertical (same col, row → row+1)
+        for x in 0..nx {
+            for y in 0..ny - 1 {
+                let a = self.locate_by_grid_coordinate(&GridCoord {
+                    grid_x: x,
+                    grid_y: y,
+                });
+                let b = self.locate_by_grid_coordinate(&GridCoord {
+                    grid_x: x,
+                    grid_y: y + 1,
+                });
+                pairs.push((a, b));
+            }
+        }
+        // Segment 2: horizontal (same row, col → col+1)
+        for y in 0..ny {
+            for x in 0..nx - 1 {
+                let a = self.locate_by_grid_coordinate(&GridCoord {
+                    grid_x: x,
+                    grid_y: y,
+                });
+                let b = self.locate_by_grid_coordinate(&GridCoord {
+                    grid_x: x + 1,
+                    grid_y: y,
+                });
+                pairs.push((a, b));
+            }
+        }
+        // Segment 3: diagonal (+1, +1)
+        for x in 0..nx - 1 {
+            for y in 0..ny - 1 {
+                let a = self.locate_by_grid_coordinate(&GridCoord {
+                    grid_x: x,
+                    grid_y: y,
+                });
+                let b = self.locate_by_grid_coordinate(&GridCoord {
+                    grid_x: x + 1,
+                    grid_y: y + 1,
+                });
+                pairs.push((a, b));
+            }
+        }
+        // Segment 4: diagonal (+1, -1)
+        for x in 0..nx - 1 {
+            for y in 1..ny {
+                let a = self.locate_by_grid_coordinate(&GridCoord {
+                    grid_x: x,
+                    grid_y: y,
+                });
+                let b = self.locate_by_grid_coordinate(&GridCoord {
+                    grid_x: x + 1,
+                    grid_y: y - 1,
+                });
+                pairs.push((a, b));
+            }
+        }
+        pairs
+    }
 }
 
 /// Uniform degree-space grid system (the UniTE basis).
@@ -316,8 +419,10 @@ impl SimpleGridSystem {
 ///    clipped to `[0, num-1]`. For non-boundary points this equals floor; **points exactly on a
 ///    boundary go to the lower cell** (SimpleGrid's floor semantics put them in the upper cell),
 ///    and at `x == max` the value is clipped into the last cell (floor would go out of range).
-/// 2. **Data-driven fit**: the bounds come from the data's own min/max (`UniteGridTokenizer.fit`)
-///    rather than being specified by hand; `num = ceil(span / delta)`.
+/// 2. **Data-driven fit**: the bounds come from the data's own min/max (the Python layer builds
+///    them with `trajdl.grid.fit_boundary`) rather than being specified by hand;
+///    `num = ceil(span / delta)`. For example, the chengdu bounds with `delta = 0.0015` give
+///    58x50 = 2900 cells.
 ///
 /// Token composition matches UniTE: `cell_id = grid_y * num_x_grids + grid_x` (row-major,
 /// y outer). The expression order `(x - min) / span * num` mirrors UniTE token for token; under
@@ -334,20 +439,31 @@ pub struct UniformDegreeGridSystem {
 }
 
 impl UniformDegreeGridSystem {
-    pub fn new(min_x: f64, max_x: f64, min_y: f64, max_y: f64, delta: f64) -> Self {
+    pub fn new(
+        min_x: f64,
+        max_x: f64,
+        min_y: f64,
+        max_y: f64,
+        delta: f64,
+    ) -> Result<Self, TrajDLError> {
         if !delta.is_finite() || delta <= 0.0 {
-            panic!("delta must be a positive finite number, got {}", delta);
+            return Err(TrajDLError::InvalidParams(format!(
+                "delta must be a positive finite number, got {}",
+                delta
+            )));
         }
         if !min_x.is_finite() || !max_x.is_finite() || !min_y.is_finite() || !max_y.is_finite() {
-            panic!("bounds must be finite");
+            return Err(TrajDLError::InvalidParams(
+                "bounds must be finite".to_string(),
+            ));
         }
         if max_x <= min_x || max_y <= min_y {
-            panic!(
+            return Err(TrajDLError::InvalidParams(format!(
                 "invalid bounds: require max > min on both axes, got x=({}, {}), y=({}, {})",
                 min_x, max_x, min_y, max_y
-            );
+            )));
         }
-        Self {
+        Ok(Self {
             delta,
             min_x,
             max_x,
@@ -355,6 +471,42 @@ impl UniformDegreeGridSystem {
             max_y,
             num_x_grids: ((max_x - min_x) / delta).ceil() as i64,
             num_y_grids: ((max_y - min_y) / delta).ceil() as i64,
+        })
+    }
+
+    /// Build from a WGS84 `RectangleBoundary` (the grid is defined in degree space).
+    ///
+    /// Returns `InvalidCoordinateSystem` if either corner is not WGS84, and the same
+    /// `InvalidParams` errors as [`UniformDegreeGridSystem::new`] for invalid values.
+    pub fn from_boundary(boundary: &RectangleBoundary, delta: f64) -> Result<Self, TrajDLError> {
+        for point in [&boundary.min_point, &boundary.max_point] {
+            if !matches!(point, Coordinate::Wgs84 { .. }) {
+                return Err(TrajDLError::InvalidCoordinateSystem(
+                    CoordinateSystem::Wgs84,
+                    CoordinateSystem::WebMercator,
+                ));
+            }
+        }
+        Self::new(
+            boundary.min_point.x(),
+            boundary.max_point.x(),
+            boundary.min_point.y(),
+            boundary.max_point.y(),
+            delta,
+        )
+    }
+
+    /// The WGS84 boundary `(min_x, min_y) - (max_x, max_y)` of the grid.
+    pub fn boundary(&self) -> RectangleBoundary {
+        RectangleBoundary {
+            min_point: Coordinate::Wgs84 {
+                lng: self.min_x,
+                lat: self.min_y,
+            },
+            max_point: Coordinate::Wgs84 {
+                lng: self.max_x,
+                lat: self.max_y,
+            },
         }
     }
 
@@ -389,20 +541,36 @@ impl UniformDegreeGridSystem {
         self.locate_by_grid_coordinate(&grid_coord)
     }
 
-    /// Batch locating: equal-length `(xs, ys)` coordinate arrays → cell id array. Sequential implementation (see D3).
-    pub fn locate_in_grid_batch(&self, xs: &[f64], ys: &[f64]) -> Result<Vec<i64>, TrajDLError> {
-        if xs.len() != ys.len() {
-            return Err(TrajDLError::DataConvertionError(format!(
-                "xs.len() ({}) != ys.len() ({})",
-                xs.len(),
-                ys.len()
+    /// Whether a grid coordinate lies inside the grid (`0 <= grid_x < num_x`, `0 <= grid_y < num_y`).
+    pub fn in_boundary_by_grid_coordinate(&self, grid_coord: &GridCoord) -> bool {
+        (0..self.num_x_grids).contains(&grid_coord.grid_x)
+            && (0..self.num_y_grids).contains(&grid_coord.grid_y)
+    }
+
+    /// Parse a grid symbol `"G_{grid_x}_{grid_y}"` into a grid coordinate of this grid.
+    ///
+    /// Malformed symbols return `DataConvertionError`; well-formed symbols outside the grid
+    /// return `OutofIndex`.
+    pub fn grid_symbol_to_grid_coord(&self, grid_symbol: &str) -> Result<GridCoord, TrajDLError> {
+        let malformed = || {
+            TrajDLError::DataConvertionError(format!(
+                "invalid grid symbol {:?}, expected \"G_{{grid_x}}_{{grid_y}}\"",
+                grid_symbol
+            ))
+        };
+        let rest = grid_symbol.strip_prefix("G_").ok_or_else(malformed)?;
+        let (gx, gy) = rest.split_once('_').ok_or_else(malformed)?;
+        let grid_coord = GridCoord {
+            grid_x: gx.parse().map_err(|_| malformed())?,
+            grid_y: gy.parse().map_err(|_| malformed())?,
+        };
+        if !self.in_boundary_by_grid_coordinate(&grid_coord) {
+            return Err(TrajDLError::OutofIndex(format!(
+                "grid symbol {} is outside the {}x{} grid",
+                grid_symbol, self.num_x_grids, self.num_y_grids
             )));
         }
-        Ok(xs
-            .iter()
-            .zip(ys.iter())
-            .map(|(&x, &y)| self.locate_in_grid(x, y))
-            .collect())
+        Ok(grid_coord)
     }
 
     pub fn to_grid_coordinate(&self, cell_id: i64) -> Result<GridCoord, TrajDLError> {
@@ -431,7 +599,8 @@ impl UniformDegreeGridSystem {
     }
 
     /// Enumerate all cells: `(grid_symbol, cell_id)`, row-major with contiguous ids,
-    /// consistent with `locate_by_grid_coordinate` (so UniteGridTokenizer can feed the vocabulary directly).
+    /// consistent with `locate_by_grid_coordinate`, so the `UniformDegreeGridSystem` cell set can
+    /// serve directly as a vocabulary (chengdu: 58x50 = 2900 symbols).
     pub fn enumerate_grid_symbols(&self) -> Vec<(String, i64)> {
         let mut out: Vec<(String, i64)> = Vec::with_capacity(self.len());
         for i_y in 0..self.num_y_grids {
@@ -456,7 +625,7 @@ mod uniform_degree_tests {
 
     // [0, 4] x [10, 12], delta = 1 → num_x = 4, num_y = 2, 共 8 格
     fn make_grid() -> UniformDegreeGridSystem {
-        UniformDegreeGridSystem::new(0.0, 4.0, 10.0, 12.0, 1.0)
+        UniformDegreeGridSystem::new(0.0, 4.0, 10.0, 12.0, 1.0).unwrap()
     }
 
     #[test]
@@ -531,15 +700,36 @@ mod uniform_degree_tests {
     }
 
     #[test]
-    fn batch_matches_single() {
+    fn grid_symbol_parsing() {
         let g = make_grid();
-        let xs = vec![0.0, 0.5, 2.0, 2.5, 4.0, 4.5];
-        let ys = vec![10.0, 10.5, 11.0, 11.5, 12.0, 10.1];
-        let batch = g.locate_in_grid_batch(&xs, &ys).unwrap();
-        for ((&x, &y), &b) in xs.iter().zip(ys.iter()).zip(batch.iter()) {
-            assert_eq!(b, g.locate_in_grid(x, y));
+        assert_eq!(
+            g.grid_symbol_to_grid_coord("G_2_1").unwrap(),
+            GridCoord {
+                grid_x: 2,
+                grid_y: 1
+            }
+        );
+        // 越界（num_x=4, num_y=2）与畸形符号都是 Err，不 panic
+        assert!(matches!(
+            g.grid_symbol_to_grid_coord("G_4_0"),
+            Err(TrajDLError::OutofIndex(_))
+        ));
+        assert!(g.grid_symbol_to_grid_coord("G_0_-1").is_err());
+        for bad in ["", "G_", "G_1", "X_1_1", "G_a_1", "G_1_1_1"] {
+            assert!(matches!(
+                g.grid_symbol_to_grid_coord(bad),
+                Err(TrajDLError::DataConvertionError(_))
+            ));
         }
-        assert!(g.locate_in_grid_batch(&xs, &ys[..3]).is_err());
+    }
+
+    #[test]
+    fn boundary_roundtrip_and_closed_in_bounds() {
+        let g = make_grid();
+        let b = g.boundary();
+        assert_eq!(b.to_arr(), [0.0, 10.0, 4.0, 12.0]);
+        assert!(g.in_bounds(4.0, 12.0)); // 闭区间：max 角点在界内
+        assert!(!g.in_bounds(4.0 + 1e-9, 12.0));
     }
 
     #[test]
@@ -558,7 +748,7 @@ mod uniform_degree_tests {
     #[test]
     fn non_multiple_span_uses_ceil_num() {
         // span=3.5, delta=1 → num=4，最后一格只覆盖 [2.625, 3.5]
-        let g = UniformDegreeGridSystem::new(0.0, 3.5, 0.0, 1.0, 1.0);
+        let g = UniformDegreeGridSystem::new(0.0, 3.5, 0.0, 1.0, 1.0).unwrap();
         assert_eq!(g.num_x_grids, 4);
         assert_eq!(g.locate_in_grid(3.5, 0.5), 3);
         assert_eq!(g.locate_in_grid(2.9, 0.5), 3); // 2.9 > 2.625（第 4 格下界）
@@ -566,15 +756,47 @@ mod uniform_degree_tests {
     }
 
     #[test]
-    #[should_panic(expected = "delta must be")]
     fn rejects_bad_delta() {
-        UniformDegreeGridSystem::new(0.0, 1.0, 0.0, 1.0, 0.0);
+        assert!(UniformDegreeGridSystem::new(0.0, 1.0, 0.0, 1.0, 0.0).is_err());
+        assert!(UniformDegreeGridSystem::new(0.0, 1.0, 0.0, 1.0, f64::NAN).is_err());
     }
 
     #[test]
-    #[should_panic(expected = "invalid bounds")]
     fn rejects_inverted_bounds() {
-        UniformDegreeGridSystem::new(1.0, 0.0, 0.0, 1.0, 0.001);
+        assert!(UniformDegreeGridSystem::new(1.0, 0.0, 0.0, 1.0, 0.001).is_err());
+        assert!(UniformDegreeGridSystem::new(0.0, f64::INFINITY, 0.0, 1.0, 0.001).is_err());
+    }
+
+    #[test]
+    fn from_boundary_rejects_web_mercator() {
+        let boundary = RectangleBoundary::new(
+            Coordinate::WebMercator { x: 0.0, y: 0.0 },
+            Coordinate::WebMercator { x: 4.0, y: 2.0 },
+        );
+        assert!(matches!(
+            UniformDegreeGridSystem::from_boundary(&boundary, 1.0),
+            Err(TrajDLError::InvalidCoordinateSystem(..))
+        ));
+    }
+
+    #[test]
+    fn from_boundary_matches_new() {
+        let boundary = RectangleBoundary::new(
+            Coordinate::Wgs84 {
+                lng: 104.04211,
+                lat: 30.65283,
+            },
+            Coordinate::Wgs84 {
+                lng: 104.12907,
+                lat: 30.72649,
+            },
+        );
+        let a = UniformDegreeGridSystem::from_boundary(&boundary, 0.0015).unwrap();
+        let b =
+            UniformDegreeGridSystem::new(104.04211, 104.12907, 30.65283, 30.72649, 0.0015).unwrap();
+        assert_eq!(a.num_x_grids, b.num_x_grids);
+        assert_eq!(a.num_y_grids, b.num_y_grids);
+        assert_eq!((a.num_x_grids, a.num_y_grids), (58, 50));
     }
 }
 
@@ -653,5 +875,69 @@ mod tests {
         let unique_syms: std::collections::HashSet<&String> =
             pairs.iter().map(|(s, _)| s).collect();
         assert_eq!(unique_syms.len(), pairs.len());
+    }
+
+    #[test]
+    fn adjacent_cell_pairs_counts_and_uniqueness() {
+        // 4 x 3: vertical=4*2=8, horizontal=3*3=9, 两条对角线各 3*2=6 → 29
+        let grid = make_grid(false);
+        let pairs = grid.adjacent_cell_pairs();
+        assert_eq!(pairs.len(), 29);
+        assert!(pairs.iter().all(|(a, b)| a != b));
+        let unique: std::collections::HashSet<(i64, i64)> = pairs.iter().copied().collect();
+        assert_eq!(unique.len(), 29);
+
+        // 列主序几何相同，数量一致，但 id 编排不同
+        let cm = make_grid(true);
+        let cm_pairs = cm.adjacent_cell_pairs();
+        assert_eq!(cm_pairs.len(), pairs.len());
+        assert_ne!(cm_pairs, pairs);
+    }
+
+    #[test]
+    fn adjacent_cell_pairs_single_column() {
+        // 1 x 5: 只有 vertical=1*4=4，horizontal 与对角线均为 0
+        let boundary = RectangleBoundary::new(
+            Coordinate::WebMercator { x: 0.0, y: 0.0 },
+            Coordinate::WebMercator { x: 100.0, y: 500.0 },
+        );
+        let grid = SimpleGridSystem::new(boundary, 100.0, 100.0);
+        assert_eq!(
+            grid.adjacent_cell_pairs(),
+            vec![(0, 1), (1, 2), (2, 3), (3, 4)]
+        );
+    }
+
+    #[test]
+    fn from_km_porto_counts() {
+        // gmvsae samples.py 的 Porto bbox，0.1km x 0.1km → 158 x 51
+        let boundary = RectangleBoundary::new(
+            Coordinate::Wgs84 {
+                lng: -8.690261,
+                lat: 41.140092,
+            },
+            Coordinate::Wgs84 {
+                lng: -8.549155,
+                lat: 41.185969,
+            },
+        );
+        let grid = SimpleGridSystem::from_km(boundary, 0.1, 0.1);
+        assert_eq!((grid.num_x_grids, grid.num_y_grids), (158, 51));
+        assert!(!grid.column_major);
+    }
+
+    #[test]
+    fn from_km_integer_span_floor_plus_one() {
+        // span_y 恰为 10 * step_y：floor(10)+1 = 11（ceil 会给 10）
+        let step_y = 0.1 / 110.574;
+        let boundary = RectangleBoundary::new(
+            Coordinate::Wgs84 { lng: 0.0, lat: 0.0 },
+            Coordinate::Wgs84 {
+                lng: 1.0,
+                lat: 10.0 * step_y,
+            },
+        );
+        let grid = SimpleGridSystem::from_km(boundary, 0.1, 0.1);
+        assert_eq!(grid.num_y_grids, 11);
     }
 }

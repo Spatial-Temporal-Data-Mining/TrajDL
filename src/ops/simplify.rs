@@ -47,30 +47,37 @@ fn point_line_distance<C: AsCoord, D: AsCoord, E: AsCoord>(point: &C, start: &D,
 /// * `epsilon`: tolerance threshold determining the degree of simplification
 ///
 /// # Returns
-/// * `Vec<[f64; 2]>`: the simplified list of points
-pub fn rdp<T: PointSequence + ?Sized>(points: &T, epsilon: f64) -> Result<Trajectory, TrajDLError> {
+/// * `Trajectory`: the simplified trajectory. Contract C3: it keeps the input's
+///   `entity_id`, filters `ts_seq` by the retained point indices, and sets
+///   `start_ts := ts_seq[0]`.
+pub fn rdp<T: PointSequence>(points: &T, epsilon: f64) -> Result<Trajectory, TrajDLError> {
     // 如果点的数量不足以形成一条需要简化的线，则直接返回
     if points.len() < 2 {
         return points.to_container();
     }
 
     // 调用递归辅助函数
-    rdp_impl(points, 0, points.len() - 1, epsilon)
+    let retained = rdp_impl(points, 0, points.len() - 1, epsilon);
+
+    // Contract C3: the retained indices returned by the recursion are the very
+    // set used to pick both the coordinates and the timestamps.
+    super::traj_with_meta(
+        points,
+        retained.iter().map(|&i| points.get(i)).collect(),
+        retained,
+    )
 }
 
 /// Recursive helper of the RDP algorithm
 /// It handles subsets of the point sequence via indices to avoid unnecessary memory allocation
-fn rdp_impl<T: PointSequence + ?Sized>(
+fn rdp_impl<T: PointSequence>(
     points: &T,
     start_idx: usize,
     end_idx: usize,
     epsilon: f64,
-) -> Result<Trajectory, TrajDLError> {
+) -> Vec<usize> {
     if end_idx <= start_idx + 1 {
-        return Ok(Trajectory::from_vec(
-            vec![points.get(start_idx), points.get(end_idx)],
-            points.coord_system(),
-        ));
+        return vec![start_idx, end_idx];
     }
 
     let start_point = points.get(start_idx);
@@ -91,24 +98,16 @@ fn rdp_impl<T: PointSequence + ?Sized>(
     // 判断最远点的距离是否大于阈值
     if dmax > epsilon {
         // 递归处理两段子序列
-        let results1 = rdp_impl(points, start_idx, index, epsilon)?;
-        let results2 = rdp_impl(points, index, end_idx, epsilon)?;
+        let results1 = rdp_impl(points, start_idx, index, epsilon);
+        let results2 = rdp_impl(points, index, end_idx, epsilon);
 
         // 合并结果。移除 `results1` 的最后一个元素，因为这个元素（即分割点）会是 `results2` 的第一个元素。
         let mut vec = Vec::with_capacity(results1.len() + results2.len() - 1);
-        for idx in 0..results1.len() - 1 {
-            vec.push(results1.get(idx));
-        }
-        for idx in 0..results2.len() {
-            vec.push(results2.get(idx));
-        }
-
-        Ok(Trajectory::from_vec(vec, points.coord_system()))
+        vec.extend_from_slice(&results1[..results1.len() - 1]);
+        vec.extend_from_slice(&results2);
+        vec
     } else {
         // Base case: 简化这段曲线为一条直线，只保留起点和终点
-        Ok(Trajectory::from_vec(
-            vec![start_point, end_point],
-            points.coord_system(),
-        ))
+        vec![start_idx, end_idx]
     }
 }

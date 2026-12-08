@@ -92,6 +92,28 @@ impl RectangleBoundary {
             max_point: self.max_point.to_wgs84(),
         }
     }
+
+    /// Expand the boundary outward by `delta` on all four sides
+    ///
+    /// The min corner is shifted by `-delta` and the max corner by `+delta` on both
+    /// axes; each corner keeps its original coordinate system. `delta == 0` returns
+    /// an equal boundary, negative values shrink it (no validation is performed).
+    pub fn expand(&self, delta: f64) -> Self {
+        fn shift(coord: Coordinate, d: f64) -> Coordinate {
+            match coord {
+                Coordinate::Wgs84 { lng, lat } => Coordinate::Wgs84 {
+                    lng: lng + d,
+                    lat: lat + d,
+                },
+                Coordinate::WebMercator { x, y } => Coordinate::WebMercator { x: x + d, y: y + d },
+            }
+        }
+
+        Self {
+            min_point: shift(self.min_point, -delta),
+            max_point: shift(self.max_point, delta),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -191,5 +213,23 @@ mod tests {
         let reverse = wm.to_wgs84();
         assert_coord_approx_eq!(reverse.min_point, boundary.min_point);
         assert_coord_approx_eq!(reverse.max_point, boundary.max_point);
+    }
+
+    // 测试expand方法：identity、数值与坐标系保持
+    #[test]
+    fn test_expand_method() {
+        let boundary = RectangleBoundary::new(wgs84(1.0, 2.0), wgs84(3.0, 4.0));
+        assert_eq!(boundary.expand(0.0).to_arr(), boundary.to_arr());
+        assert_eq!(boundary.expand(0.5).to_arr(), [0.5, 1.5, 3.5, 4.5]);
+
+        // WebMercator 角点在 expand 后仍应是 WebMercator
+        let wm = RectangleBoundary::new(
+            Coordinate::WebMercator { x: 0.0, y: 0.0 },
+            Coordinate::WebMercator { x: 100.0, y: 100.0 },
+        );
+        let expanded = wm.expand(10.0);
+        assert!(matches!(expanded.min_point, Coordinate::WebMercator { .. }));
+        assert!(matches!(expanded.max_point, Coordinate::WebMercator { .. }));
+        assert_eq!(expanded.to_arr(), [-10.0, -10.0, 110.0, 110.0]);
     }
 }

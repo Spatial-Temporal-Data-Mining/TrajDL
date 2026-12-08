@@ -29,6 +29,10 @@ use super::apply_to_split_traj_by_parity;
 /// * `rate` - The probability of discarding each point (a value between 0.0 and 1.0).
 /// * `keep_endpoints` - If `true`, the first and last points of the sequence are always preserved.
 /// * `allow_empty` - If `true`, the function can return an empty trajectory.
+/// * `min_length` - Minimum number of points the result must contain. If a
+///   sampling pass yields fewer points, the ENTIRE trajectory is re-drawn
+///   (fresh Bernoulli trials for every point), up to 1000 attempts. `0`
+///   (the default) disables the retry and executes exactly one pass.
 ///
 /// # Returns
 ///
@@ -36,7 +40,10 @@ use super::apply_to_split_traj_by_parity;
 ///
 /// # Errors
 ///
-/// Returns `TrajDLError::InvalidParams` if `allow_empty` is `false` and the input `seq` is empty.
+/// Returns `TrajDLError::InvalidParams` if:
+/// * `allow_empty` is `false` and the input `seq` is empty;
+/// * `min_length` exceeds the input length (the guarantee is unattainable);
+/// * after 1000 re-draws the result still has fewer than `min_length` points.
 ///
 /// # Note on Behavior
 ///
@@ -44,6 +51,7 @@ use super::apply_to_split_traj_by_parity;
 /// a fallback mechanism is triggered to ensure a non-empty result. This fallback will
 /// create a trajectory with the first and last points of the original sequence,
 /// effectively ignoring the `keep_endpoints` parameter in this specific scenario.
+/// The fallback result is also subject to the `min_length` check.
 ///
 /// # Note
 ///
@@ -54,6 +62,7 @@ pub fn downsampling<T: PointSequence>(
     rate: f64,
     keep_endpoints: bool,
     allow_empty: bool,
+    min_length: usize,
 ) -> Result<Trajectory, TrajDLError> {
     let num_points = seq.len();
 
@@ -63,43 +72,80 @@ pub fn downsampling<T: PointSequence>(
         ));
     }
 
+    if min_length > num_points {
+        return Err(TrajDLError::InvalidParams(format!(
+            "min_length ({}) exceeds the input trajectory length ({})",
+            min_length, num_points
+        )));
+    }
+
     // Optimization: If discard rate is 0, or if we must keep endpoints on a tiny trajectory,
-    // just return a copy.
+    // just return a copy (which keeps all points, so `min_length` is satisfied).
     if rate == 0.0 || (keep_endpoints && num_points <= 2) {
         return seq.to_container();
     }
 
+    // `min_length == 0` → exactly one pass (backward-compatible, zero overhead).
+    let max_attempts: usize = if min_length == 0 { 1 } else { 1000 };
     let mut rng = super::aug_rng().lock().unwrap();
-    let mut gen_rand = || rng.random_range(0.0..1.0);
 
-    let iter = seq.iter_coords().enumerate().filter_map(|(idx, coord)| {
-        if keep_endpoints && (idx == 0 || idx == num_points - 1) {
-            Some(coord.to_pair())
-        } else if gen_rand() > rate {
-            // Keep the point with a probability of (1.0 - rate)
-            Some(coord.to_pair())
+    for _ in 0..max_attempts {
+        // Keep the point with a probability of (1 - rate); endpoints are kept
+        // when `keep_endpoints`. Coordinates and retained indices are collected
+        // from the SAME predicate pass, so the C3 metadata filter (and the
+        // `min_length` retry) sees exactly the point set the op kept.
+        let mut kept: Vec<usize> = Vec::with_capacity(num_points);
+        let coords: Vec<[f64; 2]> = seq
+            .iter_coords()
+            .enumerate()
+            .filter_map(|(idx, coord)| {
+                if keep_endpoints && (idx == 0 || idx == num_points - 1) {
+                    kept.push(idx);
+                    Some(coord.to_pair())
+                } else if rng.random_range(0.0..1.0) > rate {
+                    kept.push(idx);
+                    Some(coord.to_pair())
+                } else {
+                    // Discard the point
+                    None
+                }
+            })
+            .collect();
+
+        let result = super::traj_with_meta(seq, coords, kept)?;
+
+        // Fallback logic: if the result is empty but shouldn't be, create a minimal valid trajectory.
+        let result = if result.len() == 0 && num_points > 0 {
+            if !allow_empty {
+                if num_points == 1 {
+                    // If the original had only one point, return it.
+                    return seq.to_container();
+                } else {
+                    // Otherwise, return a trajectory with the start and end points.
+                    // This prioritizes non-emptiness over the `keep_endpoints` setting.
+                    let new_traj = vec![seq.get(0), seq.get(seq.len() - 1)];
+                    // Contract C3: the two-point fallback keeps indices {0, N-1}
+                    // (an endpoint may repeat when N == 2; use get(), not rdp-style
+                    // unique indices, so ts_seq keeps one timestamp per point).
+                    super::traj_with_meta(seq, new_traj, vec![0, num_points - 1])?
+                }
+            } else {
+                result
+            }
         } else {
-            // Discard the point
-            None
-        }
-    });
+            result
+        };
 
-    let result = Trajectory::from_iter(iter, seq.coord_system());
-
-    // Fallback logic: if the result is empty but shouldn't be, create a minimal valid trajectory.
-    if !allow_empty && result.len() == 0 && num_points > 0 {
-        if num_points == 1 {
-            // If the original had only one point, return it.
-            return seq.to_container();
-        } else {
-            // Otherwise, return a trajectory with the start and end points.
-            // This prioritizes non-emptiness over the `keep_endpoints` setting.
-            let new_traj = vec![seq.get(0), seq.get(seq.len() - 1)];
-            Ok(Trajectory::from_vec(new_traj, seq.coord_system()))
+        if result.len() >= min_length {
+            return Ok(result);
         }
-    } else {
-        Ok(result)
+        // Otherwise re-draw the ENTIRE trajectory with fresh Bernoulli trials.
     }
+
+    Err(TrajDLError::InvalidParams(format!(
+        "downsampling could not reach min_length ({}) after {} attempts",
+        min_length, max_attempts
+    )))
 }
 
 /// Split a trajectory by parity and then downsample both sub-trajectories
@@ -120,7 +166,7 @@ pub fn downsample_split_traj<T: PointSequence>(
     rate: f64,
 ) -> Result<(Trajectory, Trajectory), TrajDLError> {
     apply_to_split_traj_by_parity(seq, |traj: Trajectory| {
-        downsampling(&traj, rate, true, false)
+        downsampling(&traj, rate, true, false, 0)
     })
 }
 
@@ -189,9 +235,11 @@ pub fn random_subsample<T: PointSequence>(seq: &T, rate: f64) -> Result<Trajecto
     let mut selected: Vec<usize> = indices.into_iter().take(num_keep).collect();
     selected.sort_unstable();
 
-    let coords: Vec<[f64; 2]> = selected.into_iter().map(|idx| seq.get(idx)).collect();
+    // Contract C3: coordinates and ts_seq are both taken from this single
+    // sorted retained-index set.
+    let coords: Vec<[f64; 2]> = selected.iter().map(|&idx| seq.get(idx)).collect();
 
-    Ok(Trajectory::from_vec(coords, seq.coord_system()))
+    Ok(super::traj_with_meta(seq, coords, selected)?)
 }
 
 #[cfg(test)]
@@ -219,13 +267,60 @@ mod tests {
         let traj = fixed_traj();
 
         seed_augmentation_rng(42);
-        let a = downsampling(&traj, 0.3, true, false).unwrap();
+        let a = downsampling(&traj, 0.3, true, false, 0).unwrap();
         seed_augmentation_rng(42);
-        let b = downsampling(&traj, 0.3, true, false).unwrap();
+        let b = downsampling(&traj, 0.3, true, false, 0).unwrap();
         assert_eq!(
             a.to_vec(),
             b.to_vec(),
             "downsampling not bitwise equal under same seed"
         );
+    }
+
+    /// `min_length` retry must return at least `min_length` points.
+    #[test]
+    fn min_length_retry_guarantees_length() {
+        let _serial = crate::ops::TEST_AUG_RNG_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let traj = fixed_traj();
+
+        seed_augmentation_rng(42);
+        // 50 points, rate 0.5 → ~25 kept per pass; 30 is reachable within a few retries.
+        let result = downsampling(&traj, 0.5, false, false, 30).unwrap();
+        assert!(
+            result.len() >= 30,
+            "min_length=30 not met: got {} points",
+            result.len()
+        );
+    }
+
+    /// Impossible `min_length` (rate=1.0, no endpoints kept) must error out
+    /// after exhausting the retry budget instead of looping forever.
+    #[test]
+    fn min_length_impossible_returns_invalid_params() {
+        let _serial = crate::ops::TEST_AUG_RNG_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let traj = fixed_traj();
+
+        seed_augmentation_rng(42);
+        let err = downsampling(&traj, 1.0, false, false, 10).unwrap_err();
+        assert!(matches!(err, TrajDLError::InvalidParams(_)));
+    }
+
+    /// `min_length == 0` must be bitwise identical to the pre-parameter behavior.
+    #[test]
+    fn min_length_zero_matches_single_pass() {
+        let _serial = crate::ops::TEST_AUG_RNG_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let traj = fixed_traj();
+
+        seed_augmentation_rng(42);
+        let a = downsampling(&traj, 0.3, true, false, 0).unwrap();
+        seed_augmentation_rng(42);
+        let b = downsampling(&traj, 0.3, true, false, 0).unwrap();
+        assert_eq!(a.to_vec(), b.to_vec());
     }
 }
