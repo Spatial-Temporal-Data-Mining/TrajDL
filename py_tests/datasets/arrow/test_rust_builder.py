@@ -20,7 +20,8 @@ Coverage:
 * Schema source-of-truth: schemas exposed by Rust agree with the historical
   Python-side definitions (which now re-export the Rust ones).
 * Equivalence: ``use_rust=True`` and ``use_rust=False`` paths produce
-  byte-equal ``core_table``\s, both for ``list`` and ``generator`` inputs.
+  byte-equal ``core_table`` outputs, both for ``list`` and ``generator``
+  inputs.
 * Memory lifetime: dropping the Python-side input list and forcing GC must
   not invalidate the returned ``RecordBatch`` (validates Arc ref-counting
   across the FFI boundary).
@@ -192,7 +193,8 @@ def test_traj_init_from_seqs_large_random(use_rust: bool, input_kind: str):
 def test_chunk_size_boundary_alignment_against_default(use_rust: bool):
     """The Rust path produces one ``RecordBatch`` per ``chunk_size`` rows
     just like the Python path, including the "exact multiple" boundary
-    where no trailing partial batch should appear."""
+    where no trailing partial batch should appear.
+    """
     trajs = [_make_traj([[float(i), float(i + 1)]]) for i in range(64)]
     chunk_size = 16
     ds = TrajectoryDataset.init_from_seqs(
@@ -230,7 +232,8 @@ def test_traj_init_rejects_non_trajectory_item(use_rust: bool):
 @pytest.mark.parametrize("use_rust", [True, False])
 def test_loc_seq_init_rejects_trajectory_item(use_rust: bool):
     """Passing a Trajectory into LocSeqDataset must fail loudly, not
-    silently produce a malformed table."""
+    silently produce a malformed table.
+    """
     seqs = [_make_loc_seq(["a"]), _make_traj([[1.0, 2.0]])]
     with pytest.raises(ValueError, match="expected LocSeq"):
         LocSeqDataset.init_from_seqs(seqs, use_rust=use_rust)
@@ -249,7 +252,8 @@ def test_traj_init_rejects_mixed_coord_systems(use_rust: bool):
 @pytest.mark.parametrize("use_rust", [True, False])
 def test_traj_init_empty_input_raises(use_rust: bool):
     """Empty input cannot infer a coord_system → consistent error on
-    both paths."""
+    both paths.
+    """
     with pytest.raises(ValueError, match="only 1 coordinate system"):
         TrajectoryDataset.init_from_seqs([], use_rust=use_rust)
 
@@ -263,7 +267,8 @@ def test_traj_init_empty_input_raises(use_rust: bool):
 def test_traj_init_infers_non_default_coord_system(use_rust: bool):
     """Inference picks up whatever coord_system the inputs carry — there
     is no separate ``coord_system`` parameter on ``init_from_seqs``;
-    the inputs are the single source of truth."""
+    the inputs are the single source of truth.
+    """
     trajs = [
         _make_traj([[1.0, 2.0]], coord_system=CoordinateSystem.WebMercator),
         _make_traj([[3.0, 4.0]], coord_system=CoordinateSystem.WebMercator),
@@ -286,7 +291,8 @@ def test_record_batch_outlives_python_input_list():
     """After dropping the Python-side input and GC'ing, the RecordBatch
     must still decode correctly, proving the Rust-allocated Arrow buffers
     are kept alive by Python's refcount on the returned object (Arc on
-    the Rust side, release callback in the C Data Interface)."""
+    the Rust side, release callback in the C Data Interface).
+    """
     trajs = [
         _make_traj(
             [[float(i), float(i + 1)] for i in range(20)],
@@ -318,7 +324,8 @@ def test_record_batch_outlives_python_input_list():
 
 def test_record_batch_can_be_concatenated_into_table():
     """Multiple Rust-built RecordBatches must concat into a valid
-    ``pa.Table`` without copy-back."""
+    ``pa.Table`` without copy-back.
+    """
     b1 = build_traj_record_batch([_make_traj([[1.0, 2.0]], entity_id="a")])
     b2 = build_traj_record_batch([_make_traj([[3.0, 4.0], [5.0, 6.0]], entity_id="b")])
 

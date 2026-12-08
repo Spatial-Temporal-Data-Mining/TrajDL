@@ -103,3 +103,47 @@ class TestGetFeature:
                 assert loaded.get_feature(idx, "score") == pytest.approx(
                     dataset_with_features.get_feature(idx, "score")
                 )
+
+
+class TestFeatureColumnAccessors:
+    """Tests for the C11 column-level accessor pair (feature_names / get_feature_column)."""
+
+    def test_feature_names_lists_attached_columns(
+        self, dataset_with_features: TrajectoryDataset
+    ):
+        assert dataset_with_features.feature_names == ["label", "score"]
+
+    def test_feature_names_empty_without_table(
+        self, small_trajectory_dataset: TrajectoryDataset
+    ):
+        assert small_trajectory_dataset.feature_names == []
+
+    def test_get_feature_column_matches_internal_carrier(
+        self, dataset_with_features: TrajectoryDataset
+    ):
+        """The accessor hands out the same chunked column the direct read produced."""
+        col = dataset_with_features.get_feature_column("label")
+        assert isinstance(col, pa.ChunkedArray)
+        assert col.equals(dataset_with_features.feature_table["label"])
+        assert col.to_pylist() == [10, 20, 30, 40, 50]
+
+    def test_get_feature_column_consistent_with_get_feature(
+        self, dataset_with_features: TrajectoryDataset
+    ):
+        col = dataset_with_features.get_feature_column("score")
+        for idx in range(len(dataset_with_features)):
+            assert col[idx].as_py() == pytest.approx(
+                dataset_with_features.get_feature(idx, "score")
+            )
+
+    def test_get_feature_column_no_feature_table(
+        self, small_trajectory_dataset: TrajectoryDataset
+    ):
+        with pytest.raises(ValueError, match="feature_table is None"):
+            small_trajectory_dataset.get_feature_column("label")
+
+    def test_get_feature_column_nonexistent_column(
+        self, dataset_with_features: TrajectoryDataset
+    ):
+        with pytest.raises(ValueError, match="not exists"):
+            dataset_with_features.get_feature_column("nonexistent_col")
