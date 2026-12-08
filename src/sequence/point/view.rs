@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use crate::sequence::point::container::Trajectory;
-use crate::sequence::traits::{ReadSequenceMeta, WriteSequenceMeta};
+use crate::sequence::traits::ReadSequenceMeta;
 use crate::sequence::utils::{
     extract_entity_id, extract_large_list_array, extract_start_ts, extract_ts_seq,
 };
@@ -53,16 +53,14 @@ fn extract_seq_for_trajectory(
 pub struct TrajectoryView {
     pub meta: SequenceMetaView,         // 组合元数据视图
     pub seq: FixedSizeListArray,        // 引用点数据
-    pub coord_system: CoordinateSystem, // 坐标系，默认为 WGS84
+    pub coord_system: CoordinateSystem, // 坐标系，构造期显式给定，无默认
 }
 
 impl TrajectoryView {
-    /// Build a view from a pyarrow.Table
-    pub fn from_arrow_table(batches: &Vec<RecordBatch>, idx: usize) -> Result<Self, TrajDLError> {
-        Self::from_arrow_table_with_coord(batches, idx, CoordinateSystem::Wgs84)
-    }
-
-    /// Build a view from a pyarrow.Table, specifying the coordinate system
+    /// Build a view from a pyarrow.Table, specifying the coordinate system.
+    ///
+    /// The coordinate system is mandatory: raw coordinate numbers carry no
+    /// system information, so this constructor never guesses one.
     pub fn from_arrow_table_with_coord(
         batches: &Vec<RecordBatch>,
         idx: usize,
@@ -110,11 +108,14 @@ impl TrajectoryView {
             CoordinateSystem::Wgs84 => {
                 let v = self.to_vec();
                 let web_coords = v.iter().map(|c| wgs84(c[0], c[1]).to_web_mercator());
-                let mut traj = Trajectory::from_iter(web_coords, CoordinateSystem::WebMercator);
-                traj.set_entity_id(self.get_entity_id().map(|s| s.to_string()));
-                traj.set_start_ts(self.get_start_ts());
-                traj.set_ts_seq(self.get_ts_seq()?);
-                Ok(traj)
+                // Read meta through the shared None-normalizing route and rebuild
+                // via with_meta so the C3/G7 invariants hold on this route too.
+                let meta = <Self as PointSequence>::read_meta(self)?;
+                Ok(Trajectory::with_meta(
+                    web_coords.map(|c| c.to_pair()).collect(),
+                    CoordinateSystem::WebMercator,
+                    meta,
+                )?)
             }
         }
     }
@@ -128,11 +129,12 @@ impl TrajectoryView {
                 let wgs_coords = v
                     .iter()
                     .map(|c| Coordinate::WebMercator { x: c[0], y: c[1] }.to_wgs84());
-                let mut traj = Trajectory::from_iter(wgs_coords, CoordinateSystem::Wgs84);
-                traj.set_entity_id(self.get_entity_id().map(|s| s.to_string()));
-                traj.set_start_ts(self.get_start_ts());
-                traj.set_ts_seq(self.get_ts_seq()?);
-                Ok(traj)
+                let meta = <Self as PointSequence>::read_meta(self)?;
+                Ok(Trajectory::with_meta(
+                    wgs_coords.map(|c| c.to_pair()).collect(),
+                    CoordinateSystem::Wgs84,
+                    meta,
+                )?)
             }
         }
     }
@@ -143,6 +145,35 @@ impl_read_sequence_meta_trait!(TrajectoryView);
 impl PointSequence for TrajectoryView {
     fn len(&self) -> usize {
         self.seq.len()
+    }
+
+    /// Direct metadata read from the Arrow row: unlike the default extraction
+    /// through [`PointSequence::to_container`], this never materializes the
+    /// coordinate column. The row's `ts_seq` is returned as stored, except
+    /// that an empty list normalizes to absent (the same convention the
+    /// `ts_seq` getter applies). This is the single choke point where the
+    /// C3/G7 length invariant is verified for Arrow-row inputs: a
+    /// mis-aligned row (`len(ts_seq) != len(seq)`) raises before any op can
+    /// filter its timestamps.
+    fn read_meta(&self) -> Result<SequenceMeta, TrajDLError> {
+        // Empty stored list == absent ts_seq (the same normalization the
+        // `ts_seq` getter applies), so rows built from metadata-less
+        // trajectories keep the None passage.
+        let ts_seq = if self.meta.ts_seq.len() == 0 {
+            None
+        } else {
+            Some(
+                (0..self.meta.ts_seq.len())
+                    .map(|i| self.meta.ts_seq.value(i))
+                    .collect(),
+            )
+        };
+        crate::sequence::base::check_ts_seq_len(&ts_seq, self.seq.len())?;
+        Ok(SequenceMeta {
+            entity_id: self.meta.entity_id.clone(),
+            start_ts: self.meta.start_ts,
+            ts_seq,
+        })
     }
 
     fn get(&self, idx: usize) -> [f64; 2] {
@@ -201,17 +232,24 @@ impl PointSequence for TrajectoryView {
     fn to_container(&self) -> Result<Trajectory, TrajDLError> {
         let entity_id = self.get_entity_id().map(String::from);
         let start_ts = self.get_start_ts();
-        let ts_seq: Option<Vec<i64>> = self.iter_ts_seq()?.map(|x| x.collect());
+        // Empty stored list == absent ts_seq (same normalization as the getter).
+        let ts_seq: Option<Vec<i64>> = self
+            .iter_ts_seq()?
+            .map(|x| x.collect::<Vec<i64>>())
+            .filter(|ts_seq| !ts_seq.is_empty());
         let seq: Vec<[f64; 2]> = self.to_vec();
-        let result = Trajectory {
-            meta: SequenceMeta {
+        // Contract C3 / G7: the materialized container must satisfy the length
+        // invariant, so a malformed Arrow row (ts_seq length != seq length) is
+        // rejected at this construction route instead of skewing downstream ops.
+        let result = Trajectory::with_meta(
+            seq,
+            self.coord_system,
+            SequenceMeta {
                 entity_id: entity_id,
                 start_ts: start_ts,
                 ts_seq,
             },
-            seq: seq,
-            coord_system: self.coord_system,
-        };
+        )?;
         Ok(result)
     }
 

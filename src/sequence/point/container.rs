@@ -15,7 +15,10 @@
 use crate::{
     err::TrajDLError,
     impl_read_sequence_meta_trait, impl_write_sequence_meta_trait,
-    sequence::{base::SequenceMeta, traits::PointSequence},
+    sequence::{
+        base::{SequenceMeta, check_ts_seq_len},
+        traits::PointSequence,
+    },
     spatial::coord::{Coordinate, CoordinateSystem},
 };
 use traj_dist_rs::traits::AsCoord;
@@ -59,6 +62,28 @@ impl Trajectory {
     ) -> Self {
         let loc_vec: Vec<[f64; 2]> = coords.map(|c| [c.x(), c.y()]).collect();
         Self::from_vec(loc_vec, coord_system)
+    }
+
+    /// Build a `Trajectory` from coordinates plus metadata, enforcing the
+    /// contract C3 / G7 invariants:
+    /// `len(ts_seq) == len(seq)` (error otherwise) and, when `ts_seq` is
+    /// present, `start_ts := ts_seq[0]`.
+    pub fn with_meta(
+        seq: Vec<[f64; 2]>,
+        coord_system: CoordinateSystem,
+        meta: SequenceMeta,
+    ) -> Result<Self, TrajDLError> {
+        check_ts_seq_len(&meta.ts_seq, seq.len())?;
+        Ok(Self {
+            meta: SequenceMeta::from_ts_seq(meta.entity_id, meta.start_ts, meta.ts_seq),
+            seq,
+            coord_system,
+        })
+    }
+
+    /// Verify the C3/G7 metadata invariant against the current point sequence.
+    pub fn validate(&self) -> Result<(), TrajDLError> {
+        check_ts_seq_len(&self.meta.ts_seq, self.seq.len())
     }
 
     /// Convert to the Web Mercator coordinate system (returns a new Trajectory)
@@ -117,6 +142,10 @@ impl_write_sequence_meta_trait!(Trajectory);
 impl PointSequence for Trajectory {
     fn len(&self) -> usize {
         self.seq.len()
+    }
+
+    fn read_meta(&self) -> Result<SequenceMeta, TrajDLError> {
+        Ok(self.meta.clone())
     }
 
     fn get(&self, idx: usize) -> [f64; 2] {

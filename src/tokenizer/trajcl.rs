@@ -23,7 +23,7 @@ use crate::{
         spatial::grid::PySimpleGridSystem,
     },
     err::TrajDLError,
-    sequence::{point::container::Trajectory, traits::PointSequence},
+    sequence::traits::PointSequence,
     spatial::coord::{Coordinate, CoordinateSystem},
 };
 
@@ -117,19 +117,22 @@ pub fn convert_traj_to_locseq_with_coords(
 
     let mut symbols: Vec<String> = Vec::with_capacity(traj.len());
     let mut coords: Vec<[f64; 2]> = Vec::with_capacity(traj.len());
+    let mut retained: Vec<usize> = Vec::with_capacity(traj.len());
 
     let mut last_loc: Option<String> = None;
-    for coord in traj.iter_coords() {
+    for (idx, coord) in traj.iter_coords().enumerate() {
         let loc = locate(coord);
         if last_loc.as_ref() != Some(&loc) {
             symbols.push(loc.clone());
             coords.push(coord.to_pair());
+            retained.push(idx);
             last_loc = Some(loc);
         }
     }
 
-    Ok((
-        symbols,
-        PyTrajectory(Trajectory::from_vec(coords, CoordinateSystem::WebMercator)),
-    ))
+    // Contract C3: the returned Trajectory keeps entity_id/start_ts and a
+    // ts_seq filtered with the same retained-point index set used for coords.
+    let out =
+        crate::ops::traj_with_meta_cs(&traj, coords, retained, CoordinateSystem::WebMercator)?;
+    Ok((symbols, PyTrajectory(out)))
 }

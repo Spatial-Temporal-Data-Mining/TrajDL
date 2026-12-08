@@ -106,3 +106,47 @@ impl Default for SequenceMeta {
         }
     }
 }
+
+impl SequenceMeta {
+    /// Contract C3 rule: whenever a `ts_seq` is present, `start_ts` equals the
+    /// timestamp of the sequence's first point (`start_ts := ts_seq[0]`).
+    ///
+    /// When `ts_seq` is absent there is no information to recompute from and
+    /// the original `start_ts` is kept as-is (augmented trajectory views
+    /// created without timestamps keep their original start time).
+    pub fn from_ts_seq(
+        entity_id: Option<String>,
+        start_ts: Option<i64>,
+        ts_seq: Option<Vec<i64>>,
+    ) -> Self {
+        Self {
+            start_ts: match &ts_seq {
+                Some(ts_seq) if !ts_seq.is_empty() => Some(ts_seq[0]),
+                _ => start_ts,
+            },
+            entity_id,
+            ts_seq,
+        }
+    }
+}
+
+/// Contract C3 / gap G7 invariant: when a `ts_seq` is present it must have
+/// exactly one timestamp per point (`len(ts_seq) == len(seq)`), otherwise the
+/// timestamps and the points would be mis-aligned.
+///
+/// This is the single check shared by every construction / mutation route of
+/// `Trajectory` and `LocSeq` (property setters, unpickling, and the op output
+/// constructor `Trajectory::with_meta`), so a mismatch surfaces as
+/// `InvalidParams` — a `ValueError` on the Python side (assert policy).
+pub fn check_ts_seq_len(ts_seq: &Option<Vec<i64>>, seq_len: usize) -> Result<(), TrajDLError> {
+    if let Some(ts_seq) = ts_seq {
+        if ts_seq.len() != seq_len {
+            return Err(TrajDLError::InvalidParams(format!(
+                "`seq` and `ts_seq` must have same length ({} points, {} timestamps)",
+                seq_len,
+                ts_seq.len()
+            )));
+        }
+    }
+    Ok(())
+}

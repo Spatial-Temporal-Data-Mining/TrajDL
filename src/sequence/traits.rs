@@ -14,7 +14,7 @@
 
 use crate::{
     err::TrajDLError,
-    sequence::{loc::container::LocSeq, point::container::Trajectory},
+    sequence::{base::SequenceMeta, loc::container::LocSeq, point::container::Trajectory},
     spatial::coord::{Coordinate, CoordinateSystem},
 };
 
@@ -62,6 +62,22 @@ pub trait PointSequence {
 
     /// Get an iterator over the longitude/latitude coordinates
     fn iter_coords(&self) -> Box<dyn Iterator<Item = Coordinate> + '_>;
+
+    /// Read the sequence metadata (entity_id / start_ts / ts_seq) of this sequence.
+    ///
+    /// Contract C3 requires every op that returns a `Trajectory` to carry the
+    /// input's metadata through. Ops consume metadata through this accessor so
+    /// they work uniformly for containers, Arrow views and raw Python lists
+    /// (the latter have no metadata; the default extraction below yields
+    /// all-`None`).
+    ///
+    /// The default implementation extracts the metadata through
+    /// [`PointSequence::to_container`], which preserves it for every
+    /// implementor; containers and views override it with a cheap direct read
+    /// that does not materialize the coordinate column.
+    fn read_meta(&self) -> Result<SequenceMeta, TrajDLError> {
+        Ok(self.to_container()?.meta)
+    }
 
     fn get_locs<F>(&self, mut converter: F) -> Vec<(String, Coordinate)>
     where

@@ -118,6 +118,23 @@ impl PyRectangleBoundary {
         PyRectangleBoundary(self.0.to_wgs84())
     }
 
+    /// Expand the boundary outward by ``delta`` on all four sides
+    ///
+    /// Parameters
+    /// ----------
+    /// delta: float
+    ///     expansion distance; the min corner moves by ``-delta`` and the max corner
+    ///     by ``+delta`` on both axes. ``0`` returns an equal boundary, negative
+    ///     values shrink it.
+    ///
+    /// Returns
+    /// ----------
+    /// RectangleBoundary
+    ///     the expanded boundary, with the coordinate system of each corner preserved
+    fn expand(&self, delta: f64) -> Self {
+        PyRectangleBoundary(self.0.expand(delta))
+    }
+
     #[getter]
     fn get_min_x(&self) -> f64 {
         self.0.min_point.x()

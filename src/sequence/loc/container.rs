@@ -15,7 +15,10 @@
 use crate::{
     err::TrajDLError,
     impl_read_sequence_meta_trait, impl_write_sequence_meta_trait,
-    sequence::{base::SequenceMeta, traits::LocSequence},
+    sequence::{
+        base::{SequenceMeta, check_ts_seq_len},
+        traits::LocSequence,
+    },
 };
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -34,6 +37,11 @@ impl LocSeq {
 
     pub fn iter_locs(&self) -> impl Iterator<Item = Option<String>> {
         self.seq.iter().cloned()
+    }
+
+    /// Verify the C3/G7 metadata invariant against the current location sequence.
+    pub fn validate(&self) -> Result<(), TrajDLError> {
+        check_ts_seq_len(&self.meta.ts_seq, self.seq.len())
     }
 }
 
