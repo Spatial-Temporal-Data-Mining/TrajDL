@@ -28,33 +28,27 @@ from trajdl import (
     Trajectory,
 )
 from trajdl.datasets import LocSeqDataset, TrajectoryDataset
-from trajdl.datasets.open_source.conf import GowallaDataset, PortoDataset
-from trajdl.grid.hierarchy import HierarchyGridSystem
 from trajdl.tokenizers import LocSeqTokenizer, T2VECTokenizer, TrajCLTokenizer
 
+# Scratch output directory for test artifacts (shared via imports from the
+# files below); no longer a corpus staging area — the session fixtures read
+# the committed excerpts instead.
 FOLDER = Path(tempfile.gettempdir()) / "trajdl" / "output" / "tests"
 os.makedirs(FOLDER, exist_ok=True)
+
+# Committed cache excerpts (see py_tests/fixtures/README.md): the session
+# fixtures below build on these pinned frames instead of the shared live
+# cache directory (~/.cache/trajdl/dataset), so the default test face is
+# hermetic — green on any machine with an empty cache dir, and it can never
+# read a foreign process's mid-write or self-heal rebuild.
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+GOWALLA_AGG_FIXTURE = FIXTURES_DIR / "gowalla_agg_df.parquet"
+PORTO_TRAJ_FIXTURE = FIXTURES_DIR / "traj_sample_df.parquet"
 
 
 @pytest.fixture(scope="session", autouse=True)
 def test_locseqs() -> List[LocSeq]:
-    agg_df_path = os.path.join(FOLDER, "gowalla_agg_df.parquet")
-    if os.path.exists(agg_df_path):
-        agg_df = pl.read_parquet(agg_df_path)
-    else:
-        df = (
-            GowallaDataset()
-            .load(return_as="pl", unsafe=True)
-            .sort(["user_id", "check_in_time"])
-            .limit(10000)
-        )
-        agg_df = (
-            df.group_by("user_id")
-            .agg(pl.col("loc_id").sort_by(pl.col("check_in_time")))
-            .sort(["user_id"])
-        )
-        agg_df.write_parquet(agg_df_path)
-
+    agg_df = pl.read_parquet(GOWALLA_AGG_FIXTURE)
     return [
         LocSeq.from_list(seq=loc_list, entity_id=user_id)
         for user_id, loc_list in agg_df.iter_rows()
@@ -76,20 +70,7 @@ def locseq_tokenizer(test_locseqs: List[LocSeq]) -> LocSeqTokenizer:
 
 @pytest.fixture(scope="session", autouse=True)
 def traj_samples() -> List[Trajectory]:
-    traj_df_path = os.path.join(FOLDER, "traj_sample_df.parquet")
-    if os.path.exists(traj_df_path):
-        trajs = pl.read_parquet(traj_df_path)["POLYLINE"]
-    else:
-        traj_df = (
-            PortoDataset()
-            .load(return_as="pl", unsafe=True)
-            .filter(~pl.col("MISSING_DATA"))
-            .select("POLYLINE")
-            .limit(10000)
-        )
-        traj_df.write_parquet(traj_df_path)
-        trajs = traj_df["POLYLINE"]
-
+    trajs = pl.read_parquet(PORTO_TRAJ_FIXTURE)["POLYLINE"]
     return [
         Trajectory.from_numpy(
             traj.to_numpy(),
@@ -127,16 +108,6 @@ def t2vec_tokenizer(traj_samples: List[Trajectory]) -> T2VECTokenizer:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def test_hierarchy() -> HierarchyGridSystem:
-    boundary = RectangleBoundary(
-        min_point=Coordinate.Wgs84(-8.690261, 41.140092),
-        max_point=Coordinate.Wgs84(-8.549155, 41.185969),
-    )
-    steps = [(0.04, 0.016), (0.02, 0.005), (0.0008, 0.0009)]
-    return HierarchyGridSystem(boundary=boundary, steps=steps)
-
-
-@pytest.fixture(scope="session", autouse=True)
 def trajcl_tokenizer(traj_samples: List[Trajectory]) -> TrajCLTokenizer:
     """Create a TrajCLTokenizer for testing.
 
@@ -160,3 +131,59 @@ def trajcl_tokenizer(traj_samples: List[Trajectory]) -> TrajCLTokenizer:
     # entire grid (see TrajCLTokenizer docstring), so fit only needs web_grid.
     _ = traj_samples
     return TrajCLTokenizer.fit(web_grid=web_grid)
+
+
+# ---------------------------------------------------------------------------
+# Keep-private test seams (underscore-discipline).
+#
+# The three objects below are deliberately underscore-private in the product
+# (implementation caches / internal bases, not wire contract), but lock tests
+# must touch them.  The underscore discipline forbids the tests from
+# importing the private names
+# directly, so they arrive through these plain-named fixtures; this file is
+# the one closed-set whitelist entry of the underscore-discipline gate
+# (py_tests/compliance/test_underscore_discipline.py).  Fixtures return
+# the objects lazily so unrelated test sessions pay nothing.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def deepmove_row_store():
+    """Return the DeepMove ``_RowStore`` pre-encoded-view class (private)."""
+    from trajdl.datasets.modules.deepmove import _RowStore
+
+    return _RowStore
+
+
+@pytest.fixture
+def unite_h_dataset_base():
+    """Return the UniTE h5 ``_UniteHDataset`` intermediate base (private)."""
+    from trajdl.datasets.open_source.conf_unite import _UniteHDataset
+
+    return _UniteHDataset
+
+
+@pytest.fixture
+def author_h5_loader():
+    """Return a pandas anchor of the pek author-frame conversion.
+
+    The product's author-frame ingestion reads through the shared
+    ``h5_frame.read_fixed_frame_store``; this fixture keeps an
+    independent pandas copy of the same conversion (read the fixed layout,
+    coerce ``datetime`` to a timestamp, keep the authors' column names) so
+    the pinned ``pek.h5`` digest checks stay honest — a regression on either
+    side shows up as a disagreement.  The cache zero-debt rebuild wave's CTLE-
+    PEK column rename retired the historical ``poi_id`` -> ``latlng`` alias,
+    so the anchor keeps the true name too.
+    """
+    pytest.importorskip("pandas")
+    import pandas as pd
+
+    def load_from_hdf5(filename):
+        raw = pd.read_hdf(filename, key="data")
+        if not pd.api.types.is_datetime64_any_dtype(raw["datetime"]):
+            raw["datetime"] = pd.to_datetime(raw["datetime"])
+        labels = "poi_id" if "poi_id" in raw.columns else "latlng"
+        return raw[["user_id", labels, "datetime"]]
+
+    return load_from_hdf5
