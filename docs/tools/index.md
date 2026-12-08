@@ -1,8 +1,8 @@
 # Tools
 
-`TrajDL`提供了很多处理位置序列与轨迹序列的工具，如网格系统`GridSystem`，`Tokenizer`，还有一些对轨迹序列切分、扰动的工具。
-- `GridSystem`可以将一个区域切分成多个网格，并将经纬度坐标转换为网格的id
-- `Tokenizer`可以将一个位置序列或者轨迹序列转换为一个`token`序列。
+`TrajDL` provides many tools for processing location sequences and trajectory sequences, such as the grid system `GridSystem`, the `Tokenizer`, and several tools for splitting and perturbing trajectory sequences.
+- `GridSystem` can partition a region into multiple grids and convert lng/lat coordinates into grid ids
+- `Tokenizer` can convert a location sequence or a trajectory sequence into a `token` sequence.
 
 ```{toctree}
 :maxdepth: 1

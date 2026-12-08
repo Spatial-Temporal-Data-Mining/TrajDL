@@ -5,7 +5,7 @@ jupytext:
     extension: .md
     format_name: myst
     format_version: 0.13
-    jupytext_version: 1.16.4
+    jupytext_version: 1.16.6
 kernelspec:
   display_name: Python 3 (ipykernel)
   language: python
@@ -16,94 +16,133 @@ kernelspec:
 
 ```{attention}
 
-在1.0.0版本发布前，当前文档的内容可能会发生变化。
+Before the 1.0.0 release, the content of this document may still change.
 
 ```
 
-在时空数据挖掘的任务中，对地理空间进行划分是一个重要步骤，它帮助我们把复杂的地理区域分割成更小、更容易管理的部分。
+In spatiotemporal data-mining tasks, partitioning the geographic space is an important step: it helps us split a complex geographic area into smaller, easier-to-manage pieces.
 
-在地理空间划分的过程中，有一些常用的方法：
-- 按规则划分：把城市分成大小相同（相近）的方块（多边形）
-- 根据相邻地区的特点，把相似的区块聚在一起
-- 使用图（Graph）的方式把交通、社交等关系表示出来
+When partitioning geographic space, some approaches are commonly used:
+- Regular partitioning: split a city into blocks (polygons) of the same (or similar) size
+- Cluster similar blocks together based on the characteristics of neighboring areas
+- Use a Graph to represent relations such as transport and social relations
 
-一般在机器学习任务中的数据预处理部分，我们拿到轨迹点序列后，会用网格系统将轨迹点转换为网格的id。有几个原因：
-1. 轨迹点的坐标是连续型的数字，粒度太细，放到空间里面会非常稀疏。两个经纬度在小数点后第7位之后的变化在空间中引起的位移不大，所以可以将他们划分到1个网格以此减轻数据稀疏带来的问题。
-2. 在机器学习任务里面需要针对位置构造一些统计性的特征，只有抽象到网格凑齐很多个点之后才能进行统计，否则对一个经纬度进行统计，因为稀疏的性质，这种统计几乎没有意义。
-3. 在深度学习任务中，大部分算法是通过`EmbeddingLayer`对位置进行表示的，而不是对经纬度点进行表示。
+In the data-preprocessing part of a typical machine-learning task, once we have a trajectory point sequence we use a grid system to convert the trajectory points into grid ids. There are several reasons:
+1. Trajectory point coordinates are continuous numbers with granularity that is too fine; placed into space they are extremely sparse. A change in the coordinates' digits beyond the 7th decimal place barely moves the location in space, so such points can be placed into 1 grid to mitigate the problems caused by data sparsity.
+2. Machine-learning tasks need statistical features built from locations; statistics only become meaningful after abstracting to the grid granularity and collecting many points, since statistics over a single lng/lat point are nearly meaningless due to sparsity.
+3. In deep-learning tasks, most algorithms represent locations through an `EmbeddingLayer` rather than representing the lng/lat points themselves.
 
-`TrajDL`提供了一个网格模块，可以用来将一个区域划分成多个网格，并且将经纬度转换为网格的id。
+`TrajDL` provides a grid module that can partition a region into multiple grids and convert lng/lat coordinates into grid ids.
 
-在`TrajDL`里面有两个核心概念与网格系统相关，`Boundary`和`GridSystem`，前者表示一个区域的边界，可以定位一个或多个`Point`是否在这个区域内；后者表示一个网格系统工具，可以将区域划分成网格，然后将`Point`转换为`Location`。
+Two core concepts in `TrajDL` relate to the grid system: `Boundary` and `GridSystem`. The former represents the boundary of a region and can tell whether one or more `Point`s lie inside the region; the latter is a grid-system tool that partitions a region into grids and converts `Point`s into `Location`s.
 
 +++
 
-## Boundary
+# Coordinate
 
-我们先看一下`Boundary`。
+A Coordinate represents a coordinate point. `TrajDL` supports two kinds, `Coordinate.Wgs84` and `Coordinate.WebMercator`; coordinates can be created with the code below.
 
 ```{code-cell} ipython3
-from trajdl.trajdl_cpp.grid import RectangleBoundary
+from trajdl import Coordinate
 
-boundary = RectangleBoundary(min_x=0, min_y=0, max_x=10, max_y=10)
+coord = Coordinate.Wgs84(lng=121.234522, lat=34.124342)
+coord
+```
+
+```{code-cell} ipython3
+web_coord = Coordinate.WebMercator(x=0.234234, y=0.23423)
+web_coord
+```
+
+```{code-cell} ipython3
+# The two can be converted into each other via to_web_mercator and to_wgs84; note that these two methods create new Coordinates
+coord.to_web_mercator(), web_coord.to_wgs84()
+```
+
+But creating coordinates this way is cumbersome, so `TrajDL` provides the `wgs84` function for quick creation.
+
+```{code-cell} ipython3
+from trajdl import wgs84
+
+wgs84(121.234522, 34.124342)
+```
+
+## Boundary
+
+```{code-cell} ipython3
+from trajdl import RectangleBoundary
+
+boundary = RectangleBoundary(min_point=wgs84(0, 0), max_point=wgs84(10, 10))
 print(boundary)
 ```
 
-这个`Boundary`是一个类似矩形的boundary，通过指定最大最小的x和y值可以确定出一个矩形的范围。
+This `Boundary` is a rectangle-like boundary: specifying the minimum and maximum x and y values determines a rectangular extent.
 
 ```{note}
 
-说是“类似矩形”是因为如果将`x`作为经度，`y`作为纬度，这个矩形在地球表面实际是一个小的球面，边界是弧形的，不是矩形。
+It is "rectangle-like" rather than a rectangle because, if `x` is longitude and `y` is latitude, this rectangle is actually a small patch of the Earth's spherical surface, whose edges are arcs, not straight lines.
 
 ```
 
-有了这么一个`Boundary`，我们可以判断任意一个`(x, y)`是否在这个区域内。
+With such a `Boundary`, we can test whether an arbitrary `(x, y)` lies inside the region.
 
 ```{code-cell} ipython3
-boundary.in_boundary(0, 0)
+boundary.in_boundary(wgs84(0, 0))
 ```
 
 ```{code-cell} ipython3
-boundary.in_boundary(0, 10)
+boundary.in_boundary(wgs84(0, 10))
 ```
 
 ```{code-cell} ipython3
 import numpy as np
+from trajdl import CoordinateSystem, Trajectory
 
-np.random.seed(42)
+rng = np.random.default_rng(seed=42)
 
-# 这里的np.ndarray的第一维是x，第二维是y
-coords = np.random.uniform(low=-5, high=15, size=(100, 2))
-boundary.in_boundary_np(coords)
+# Here the first dimension of the np.ndarray is x and the second dimension is y
+coords = rng.uniform(low=-5, high=15, size=(100, 2))
+traj = Trajectory.from_numpy(coords, CoordinateSystem.Wgs84)
+boundary.in_boundary_seq(traj)[:5]
 ```
 
 ```{code-cell} ipython3
-boundary.to_tuple()
+boundary.to_list()
 ```
 
 ```{code-cell} ipython3
-RectangleBoundary.from_tuple((0.0, 0.0, 10.0, 10.0))
+RectangleBoundary.from_list([0.0, 0.0, 10.0, 10.0])
+```
+
+`Boundary` also provides `to_web_mercator` and `to_wgs84` methods similar to `Coordinate`'s for quick conversion; these two methods quickly create a new `Boundary`.
+
+```{code-cell} ipython3
+boundary.to_web_mercator()
+```
+
+```{code-cell} ipython3
+boundary.to_wgs84()
 ```
 
 ## GridSystem
 
-有了`Boundary`之后，`TrajDL`可以利用`Boundary`实现网格系统，下面是一个`SimpleGridSystem`的示例。
+With a `Boundary` in hand, `TrajDL` can build a grid system on top of it; below is a `SimpleGridSystem` example.
 
 ```{code-cell} ipython3
-from trajdl.grid.base import SimpleGridSystem
+from trajdl import RectangleBoundary, SimpleGridSystem
 
-boundary = RectangleBoundary(min_x=0, min_y=0, max_x=10, max_y=10)
+boundary = RectangleBoundary(min_point=wgs84(0, 0), max_point=wgs84(10, 10))
 grid = SimpleGridSystem(boundary=boundary, step_x=100.0, step_y=100.0)
 print(grid)
 ```
 
-这个`SimpleGridSystem`是将一个`RectangleBoundary`作为边界，然后以`step_x`和`step_y`分别作为两个方向上的步长对区域进行划分。
+This `SimpleGridSystem` takes a `RectangleBoundary` as its boundary and partitions the region using `step_x` and `step_y` as the step sizes in the two directions.
 
 ```{code-cell} ipython3
 len(grid)
 ```
 
-可以看到，上面的网格系统只有1个网格，因为步长设置的太大了。
+As we can see, the grid system above contains only 1 grid, because the step sizes are too large.
 
 ```{code-cell} ipython3
 grid = SimpleGridSystem(boundary=boundary, step_x=1.0, step_y=1.0)
@@ -112,25 +151,25 @@ print(grid.num_x_grids)
 print(grid.num_y_grids)
 ```
 
-我们可以看到，上面的新网格系统只有10行，10列了。我们现在尝试定位几个坐标看看。
+We can see that the new grid system above now has 10 × 10 grids. Let's now try locating a few coordinates.
 
 ```{code-cell} ipython3
-grid.locate(x=0.1, y=0.1)
+grid.locate_in_grid(wgs84(0.1, 0.1))
 ```
 
 ```{code-cell} ipython3
-grid.locate(x=1, y=1)
+grid.locate_in_grid(wgs84(1, 1))
 ```
 
 ```{code-cell} ipython3
-:tags: [raises-exception]
-
-grid.locate(x=10, y=10)
+grid.locate_in_grid(wgs84(10, 10))
 ```
+
+Note that locating the maximum corner `(10, 10)` does not raise: because the region is right-open at its maximum edge (see the rule below), a point exactly on that edge resolves to the virtual cell just past the last grid and yields an id just past the last cell id. When it matters whether a point lies **inside** the region, `in_boundary` (shown below) is the membership filter to use.
 
 ````{attention}
 
-不论是`Boundary`还是`GridSystem`，都遵循左闭右开的规则，也就是一个**点**只有满足下面的要求，才算属于这个`Boundary`或者网格。
+Both `Boundary` and `GridSystem` follow the left-closed / right-open rule: a **point** belongs to a `Boundary` or to a grid only if it satisfies the following.
 
 ```{math}
 min_x \leq x \lt max_x \\
@@ -141,37 +180,25 @@ min_y \leq y \lt max_y
 ````
 
 ```{code-cell} ipython3
-grid.locate(x=9.9, y=9.9)
+grid.locate_in_grid(wgs84(9.9, 9.9))
 ```
 
 ```{code-cell} ipython3
-# 通过网格系统也可以判断一个点是否在一个区域内
-grid.in_boundary(9.9, 10)
+# A grid system can also tell whether a point lies inside a region
+grid.in_boundary(wgs84(9.9, 10))
 ```
 
-当然，网格系统也支持向量化等操作
+Of course, the grid system also supports vectorized operations
 
 ```{code-cell} ipython3
-coords = np.random.uniform(low=-5, high=15, size=(10, 2))
-print(coords)
-grid.in_boundary_np(coords)
+coords = rng.uniform(low=-5, high=15, size=(10, 2))
+traj = Trajectory.from_numpy(coords, CoordinateSystem.Wgs84)
+grid.in_boundary_seq(traj)
 ```
-
-```{code-cell} ipython3
-grid.locate_unsafe_np(coords)
-```
-
-```{attention}
-
-使用向量化操作的时候，`locate_unsafe_np`就表示了当前操作不是安全的，所谓的不安全是指当一个坐标不在`Boundary`范围内的时候，这个方法得到的值可能是有问题的，比如上述的那些负值，这些点实际上并不在区域内，因此需要配合上面的`in_boundary_np`方法来使用。
-
-```
-
-+++
 
 ```{tip}
 
-本文介绍了`GridSystem`，网格系统在`TrajDL`中主要提供轨迹数据转换成位置的功能，这在时空数据挖掘的任务中很常见。
+This section introduced the `GridSystem`; in `TrajDL` the grid system mainly converts trajectory data into locations, which is very common in spatiotemporal data-mining tasks.
 
 ```
 

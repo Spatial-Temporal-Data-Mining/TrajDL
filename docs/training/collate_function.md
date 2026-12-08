@@ -5,7 +5,7 @@ jupytext:
     extension: .md
     format_name: myst
     format_version: 0.13
-    jupytext_version: 1.16.4
+    jupytext_version: 1.16.6
 kernelspec:
   display_name: Python 3 (ipykernel)
   language: python
@@ -16,54 +16,54 @@ kernelspec:
 
 ```{attention}
 
-在1.0.0版本发布前，当前文档的内容可能会发生变化。
+Before the 1.0.0 release, this documentation is subject to change.
 
 ```
 
-因为`TrajDL`是基于`Pytorch Lightning`构建的，本质依赖`Pytorch`的基础工具。因此在模型训练的时候，需要用户定义`Dataset`和`DataLoader`，有些时候还需要定义`Sampler`。我们在前面章节里面讲述的**批数据**，也就是`BaseArrowDataset`，这个就是`Dataset`的子类。用户构建好后需要了解的是如何在`DataLoader`里面操作它。
+Because `TrajDL` is built on `PyTorch Lightning`, it fundamentally relies on the basic tooling of `PyTorch`. Therefore, when training a model, the user needs to define the `Dataset` and the `DataLoader`, and sometimes a `Sampler` as well. The **batch data** we discussed in earlier chapters — that is, `BaseArrowDataset` — is a subclass of `Dataset`. After building one, the user needs to know how to operate on it inside a `DataLoader`.
 
-`TrajDL`当前提供的`BaseArrowDataset`都是[May-style Dataset](https://pytorch.org/docs/stable/data.html#map-style-datasets)。这种`Dataset`可以直接通过下标进行数据的读取。因此这种数据集一般也不会太大，太大会导致内存放不下。
+All `BaseArrowDataset`s currently provided by `TrajDL` are [Map-style Datasets](https://pytorch.org/docs/stable/data.html#map-style-datasets). This kind of `Dataset` reads data directly by index. Such datasets are therefore usually kept moderate in size, since a larger one would not fit in memory.
 
 ```{tip}
-目前`TrajDL`支持的公开数据集都可以使用`Map-style Dataset`实现，因此未来`TrajDL`会尝试支持[Iterable-style datasets](https://pytorch.org/docs/stable/data.html#iterable-style-datasets)，这在数据集非常大的场景非常必要。
+All public datasets currently supported by `TrajDL` can be implemented as `Map-style Dataset`s, so in the future `TrajDL` will try to support [Iterable-style datasets](https://pytorch.org/docs/stable/data.html#iterable-style-datasets), which is very necessary when the dataset is very large.
 ```
 
-接下来我们说一下`DataLoader`与`Dataset`的关系：
-1. 在不指定`Sampler`的情况下，`DataLoader`在生成一个batch的时候会先生成一组index，然后用这一组index去`Dataset`里面获取数据。举个例子，当我们将`batch_size`设定为3的时候，且`shuffle`设定为`False`的时候，第一个batch的index是`[0, 1, 2]`，所以`DataLoader`内部会使用这些下标去`Dataset`里面取数。然后如果`DataLoader`在发现取出来的数据恰好可以组成一个矩阵的时候，`DataLoader`会把它们拼接在一起，形成一个batch的`torch.Tensor`。
-2. 但是在`TrajDL`的场景里面，我们一般加载的是原始的**位置序列**或者**轨迹序列**，这些序列的长度并不相同，而且我们可能还需要做一些额外的操作，比如裁剪或扰动，这时候`DataLoader`里面有一个叫做`collate_function`的概念就派上了用场。`collate_function`会在使用下标`[0, 1, 2]`从`Dataset`取数之后发生调用，然后在最终的batch生成之前结束调用。而`collate_function`的返回值就是用户通过`DataLoader`拿到的batch数据。
+Next, the relationship between `DataLoader` and `Dataset`:
+1. Without a specified `Sampler`, when generating a batch the `DataLoader` first generates a group of indices, then uses this group of indices to fetch data from the `Dataset`. For example, when we set `batch_size` to 3 and `shuffle` to `False`, the indices of the first batch are `[0, 1, 2]`, so the `DataLoader` internally uses these indices to fetch data from the `Dataset`. Then, when the fetched samples happen to share a shape, the `DataLoader` stacks them into a single batched `torch.Tensor`.
+2. But in `TrajDL` scenarios we usually load raw **location sequences** or **trajectory sequences**, whose lengths are not the same, and we may also need extra operations such as cropping or perturbation — this is where the concept of `collate_function` in the `DataLoader` comes in handy. The `collate_function` is invoked after the data has been fetched from the `Dataset` with indices `[0, 1, 2]` and before the final batch is generated, and its return value is exactly the batch data the user gets through the `DataLoader`.
 
-基于上述信息，我们可以发现，`TrajDL`已经实现好了`Dataset`，而`DataLoader`里面最核心的工作就是`collate_function`，因此很多时候使用`TrajDL`进行新的算法开发的时候，一个重要的工作就是如何从`BaseArrowDataset`里面生成batch数据，即如何编写`collate_function`。
+Based on the above, we can see that `TrajDL` has already implemented the `Dataset`, and the core of the work inside a `DataLoader` is the `collate_function`. So when developing new algorithms with `TrajDL`, an important task is often how to generate batch data from a `BaseArrowDataset`, i.e. how to write the `collate_function`.
 
 ```{note}
 
-对于**Map-style Dataset**，`Pytorch`是如何通过给定下标`[0, 1, 2]`然后进行数据加载的呢？
+For a **Map-style Dataset**, how does `PyTorch` load the data given indices `[0, 1, 2]`?
 
-参照官方文档：[torch.utils.data.Dataset](https://pytorch.org/docs/2.5/data.html#torch.utils.data.Dataset)，文档提到所有`Dataset`的子类需要实现`__getitem__`方法，这个方法是`Python`自带的魔术方法，实现后就可以使用`[idx]`进行数据索引。然而文档内还提到一个`__getitems__`方法，这个并不是`Python`自身的魔术方法，而是`Pytorch`定义的一个方法，而且并不是必须要实现，这个方法的作用是**加速批量数据的加载**。
+Per the official documentation: [torch.utils.data.Dataset](https://pytorch.org/docs/2.5/data.html#torch.utils.data.Dataset), every subclass of `Dataset` must implement the `__getitem__` method — a built-in Python magic method that enables data indexing with `[idx]`. The documentation also mentions a `__getitems__` method, which is not a Python magic method itself but a method defined by `Pytorch`; it is not mandatory, and its purpose is to **accelerate batch data loading**.
 
-我们可以找到`DataLoader`的源码，查看`DataLoader`是如何针对给定的indices进行数据加载的：[fetch.py](https://github.com/pytorch/pytorch/blob/v2.5.0/torch/utils/data/_utils/fetch.py#L46)，从源码里面可以看到，`Pytorch`会优先使用`Dataset`的`__getitems__`方法进行数据加载，其次才是使用`__getitem__`方法，取完之后的数据调用了`collate_fn`方法。
+We can look at the `DataLoader` source code to see how it loads data for given indices: [fetch.py](https://github.com/pytorch/pytorch/blob/v2.5.0/torch/utils/data/_utils/fetch.py#L46). The source shows that `Pytorch` prefers the `Dataset`'s `__getitems__` method for data loading and only then falls back to `__getitem__`; the fetched data is then passed to the `collate_fn` method.
 
-这里有一个细节：
-- 如果使用的是`__getitems__`，那么传给`collate_fn`方法的参数是`self.dataset.__getitems__(possibly_batched_index)`
-- 如果使用的是`__getitem__`，那么传给`collate_fn`方法的参数是`[self.dataset[idx] for idx in possibly_batched_index]`
+There is a detail here:
+- With `__getitems__`, the argument passed to `collate_fn` is `self.dataset.__getitems__(possibly_batched_index)`
+- With `__getitem__`, the argument passed to `collate_fn` is `[self.dataset[idx] for idx in possibly_batched_index]`
 
-从`TrajDL`前面的文档可以知道，`BaseArrowDataset`在通过`[idx]`取值的时候，返回的仍然是`BaseArrowDataset`，即`__getitem__`方法的返回值类型是`BaseArrowDataset`。同时，`BaseArrowDataset`也实现了`__getitems__`方法，其返回值类型仍然是`BaseArrowDataset`。这两者的区别在于size不同。因此对于`TrajDL`提供的`BaseArrowDataset`，用户在使用`DataLoader`加载的时候会默认使用`__getitems__`方法，所以传入`collate_fn`的参数一定是一个`BaseArrowDataset`，而不是`List[BaseArrowDataset]`。
+From the earlier `TrajDL` documentation we know that indexing a `BaseArrowDataset` with `[idx]` still returns a `BaseArrowDataset` — that is, the return type of `__getitem__` is `BaseArrowDataset`. `BaseArrowDataset` also implements `__getitems__`, whose return type is likewise `BaseArrowDataset`. The two differ only in size. Therefore, for the `BaseArrowDataset`s provided by `TrajDL`, the `DataLoader` uses `__getitems__` by default, so the argument passed into `collate_fn` is always a single `BaseArrowDataset`, not a `List[BaseArrowDataset]`.
 
 ```
 
 +++
 
-接下来我们以`TULER`算法为例，演示如何编写一个`DataLoader`的`collate_function`。
+Next we use the `TULER` algorithm as an example to demonstrate how to write a `collate_function` for a `DataLoader`.
 
-`TULER`模型在训练的时候，需要三项内容：
-1. 一个位置序列组成的batch，类型是`torch.LongTensor`，shape是`(batch_size, num_timesteps)`
-2. 一个`List[int]`，表示每条序列的长度，其size是`batch_size`
-3. 一个标签的batch，类型是`torch.LongTensor`，shape是`(batch_size,)`，每一项对应每条序列的实际标签。
+When training, the `TULER` model needs three things:
+1. A batch of location sequences, of type `torch.LongTensor` with shape `(batch_size, num_timesteps)`
+2. A `List[int]` giving the length of each sequence, of size `batch_size`
+3. A batch of labels, of type `torch.LongTensor` with shape `(batch_size,)`, where each entry is the actual label of the corresponding sequence.
 
-这实际上是一个三元组。
+This is in effect a three-element tuple.
 
-那么我们要定义的`collate_function`就很简单了，只要**接受一个batch的输入，返回一个三元组**即可。
+So the `collate_function` we need to define is simple: it just **takes one batch of input and returns a three-element tuple**.
 
-由于`BaseArrowDataset`实现了`__getitems__`方法，且返回一个`BaseArrowDataset`类型，这个batch的输入就是一个`BaseArrowDataset`，其size等于`batch_size`。
+Since `BaseArrowDataset` implements `__getitems__` and returns a `BaseArrowDataset`, this batch input is a `BaseArrowDataset` whose size equals `batch_size`.
 
 ```{code-cell} ipython3
 import polars as pl
@@ -72,11 +72,12 @@ import torch
 from torch.utils.data import DataLoader
 from torch.nn.utils.rnn import pad_sequence
 
+from trajdl import LocSeq
 from trajdl.datasets.open_source import GowallaDataset
-from trajdl.datasets import LocSeq, LocSeqDataset
+from trajdl.datasets import LocSeqDataset
 from trajdl.tokenizers import LocSeqTokenizer
 
-# 取id小于5的用户的数据
+# Keep the data of users with id < 5
 df = (
     GowallaDataset().load(return_as="pl")
     .filter(pl.col("user_id").cast(pl.Int64) < 5)
@@ -91,47 +92,47 @@ df.head()
 ```
 
 ```{code-cell} ipython3
-# 将user id存储到entity_id字段里面
-loc_seqs = [LocSeq(seq=loc_seq, entity_id=user_id) for user_id, loc_seq in df.iter_rows()]
+# Store the user id in the entity_id field
+loc_seqs = [LocSeq.from_list(seq=loc_seq, entity_id=user_id) for user_id, loc_seq in df.iter_rows()]
 
-# 构建tokenizer
-tokenizer = LocSeqTokenizer.build(loc_seqs)
+# Build the tokenizer
+tokenizer = LocSeqTokenizer.fit(splits=[loc_seqs])
 
-# 构建一个BaseArrowDataset
-train_ds = LocSeqDataset.init_from_loc_seqs(loc_seqs)
+# Build a BaseArrowDataset
+train_ds = LocSeqDataset.init_from_seqs(loc_seqs)
 
-# 可以看到有56条序列
+# You can see there are 56 sequences
 train_ds
 ```
 
 ```{code-cell} ipython3
 def collate_function(batch: LocSeqDataset, tokenizer: LocSeqTokenizer):
     """
-    将LocSeqDataset转换为TULER需要的样本
-    - 序列（含padding）
-    - 序列长度
-    - 标签（用户id）
+    Convert a LocSeqDataset into the sample TULER needs
+    - Sequences (with padding)
+    - Sequence lengths
+    - Labels (user id)
     """
     seqs: List[torch.LongTensor] = []
     lengths: List[int] = []
     labels: List[int] = []
 
-    # 取出我们需要的两列
+    # Take the two columns we need
     seq_col = batch.seq
     entity_id_col = batch.entity_id
 
-    # 按行遍历batch
+    # Iterate over the batch row by row
     for line_idx in range(len(batch)):
-        # 将位置序列使用tokenizer编码，以torch.LongTenso的类型返回
-        seqs.append(tokenizer.tokenize_loc_seq(seq_col[line_idx], return_as="pt"))
-        # 记录序列的长度
+        # Encode the location sequence with the tokenizer, returned as a torch.LongTensor
+        seqs.append(tokenizer.encode_locseq(seq_col[line_idx], return_as="pt"))
+        # Record the length of the sequence
         lengths.append(seqs[-1].shape[0])
-        # 添加标签
+        # Add the label
         labels.append(int(entity_id_col[line_idx].as_py()))
 
-    # 返回三元组
+    # Return the three-element tuple
     return (
-        # 对序列添加padding，padding的值就用tokenizer维护的.pad属性
+        # Pad the sequences, using the .pad attribute maintained by the tokenizer as the padding value
         pad_sequence(seqs, batch_first=True, padding_value=tokenizer.pad),
         lengths,
         torch.LongTensor(labels),
@@ -139,15 +140,15 @@ def collate_function(batch: LocSeqDataset, tokenizer: LocSeqTokenizer):
 ```
 
 ```{code-cell} ipython3
-# 定义DataLoader
+# Define the DataLoader
 train_loader = DataLoader(train_ds, batch_size=2, collate_fn=lambda x: collate_function(x, tokenizer))
 
-# 读取一个batch看看
+# Read one batch to take a look
 iterator = iter(train_loader)
 next(iterator)
 ```
 
-当然，我们还可以封装一下上面的三元组：
+Of course, we can also wrap the three-element tuple above:
 
 ```{code-cell} ipython3
 from typing import List, Optional
@@ -166,13 +167,13 @@ class TULERSampleExample:
 
 def collate_function_v2(batch: LocSeqDataset, tokenizer: LocSeqTokenizer):
     """
-    将collate_function返回值的三元组封装成一个TULERSampleExample
+    Wrap the three-element tuple returned by collate_function into a TULERSampleExample
     """
     seqs, lengths, labels = collate_function(batch, tokenizer)
     
-    # 返回TULERSampleExample
+    # Return a TULERSampleExample
     return TULERSampleExample(
-        # 对序列添加padding，padding的值就用tokenizer维护的.pad属性
+        # Pad the sequences, using the .pad attribute maintained by the tokenizer as the padding value
         seqs=seqs,
         lengths=lengths,
         labels=labels,
@@ -180,10 +181,10 @@ def collate_function_v2(batch: LocSeqDataset, tokenizer: LocSeqTokenizer):
 ```
 
 ```{code-cell} ipython3
-# 定义DataLoader
+# Define the DataLoader
 train_loader = DataLoader(train_ds, batch_size=2, collate_fn=lambda x: collate_function_v2(x, tokenizer))
 
-# 读取一个batch看看
+# Read one batch to take a look
 iterator = iter(train_loader)
 batch = next(iterator)
 batch
@@ -207,9 +208,9 @@ type(batch.labels)
 
 ```{tip}
 
-`TrajDL`内支持的算法目前都已经提供了像上面`TULERSampleExample`一样的样本类，放在`trajdl.common.samples`目录下。
+All algorithms currently supported inside `TrajDL` already provide sample classes like the `TULERSampleExample` above, under the `trajdl.common.samples` package.
 
-有一些算法需要的输入很多，比如5、6个参数，使用上述这样的样本类管理会比较清晰。
+Some algorithms need many inputs, e.g. 5 or 6 parameters; managing them with a sample class like the one above is much clearer.
 
 ```
 
