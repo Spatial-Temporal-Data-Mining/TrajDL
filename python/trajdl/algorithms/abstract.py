@@ -12,8 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import logging
+
 import lightning as L
 import torch.optim as optim
+
+logger = logging.getLogger(__name__)
 
 
 class BaseLightningModel(L.LightningModule):
@@ -34,7 +38,7 @@ class BaseLightningModel(L.LightningModule):
         self.learning_rate = learning_rate
 
     def on_validation_epoch_end(self) -> None:
-        # 云上批任务容器日志只能抓 stdout，进度条不可见；每 epoch 一行进度
+        # 批任务容器日志只能抓 stdout，进度条不可见；每 epoch 一行进度
         # 是唯一的训练过程观测手段
         if self.trainer.sanity_checking:
             return
@@ -43,7 +47,7 @@ class BaseLightningModel(L.LightningModule):
             value = self.trainer.callback_metrics.get(key)
             if value is not None:
                 parts.append(f"{key}: {float(value):.6f}")
-        print(" | ".join(parts), flush=True)
+        logger.info(" | ".join(parts))
 
     def test_step(self, batch, batch_idx):
         """Default test_step: compute_loss → test_loss.

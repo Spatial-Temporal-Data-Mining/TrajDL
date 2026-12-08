@@ -12,8 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# TODO(WIREUP): ERPP/RNN/ST-LSTM predictors land with their slices; the final
-# reference list is restored in the wire-up.
+from .erpp import ErppNextLocPredictor
 from .gru import GruLocPredictor
 
-__all__ = ["GruLocPredictor"]
+__all__ = ["ErppNextLocPredictor", "GruLocPredictor"]

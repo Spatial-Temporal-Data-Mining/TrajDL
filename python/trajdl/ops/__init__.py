@@ -14,11 +14,14 @@
 
 from ..trajdl_rust import (
     batch_downsample_and_distort,  # noqa: F401
+    consecutive_deltas,  # noqa: F401
     distort_split_traj,  # noqa: F401
     downsample_split_traj,  # noqa: F401
     downsampling,  # noqa: F401
     gaussian_distort,  # noqa: F401
+    haversine_km,  # noqa: F401
     mask_trajectory,  # noqa: F401
+    perturb_locseq,  # noqa: F401
     random_subsample,  # noqa: F401
     rdp,  # noqa: F401
     seed_augmentation_rng,  # noqa: F401

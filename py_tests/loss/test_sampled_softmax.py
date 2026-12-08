@@ -13,7 +13,7 @@
 # limitations under the License.
 
 import torch
-from trajdl.loss.sampled_softmax import _EVAL_CHUNK_NUM_ELEMENTS, SampledSoftmaxLoss
+from trajdl.loss.sampled_softmax import EVAL_CHUNK_NUM_ELEMENTS, SampledSoftmaxLoss
 
 
 def test_sampled_softmax():
@@ -68,14 +68,14 @@ def test_forward_eval_chunked_equivalence(monkeypatch):
 
         # 分块：强制小 chunk 覆盖多条边界（rows 不能被 chunk_rows 整除）
         monkeypatch.setattr(
-            "trajdl.loss.sampled_softmax._EVAL_CHUNK_NUM_ELEMENTS", 1 << 10
+            "trajdl.loss.sampled_softmax.EVAL_CHUNK_NUM_ELEMENTS", 1 << 10
         )
         chunked = loss._forward_eval(embedding, targets, mask)
 
         # 大 chunk（单块覆盖全部行，等价于修复前行为）
         monkeypatch.setattr(
-            "trajdl.loss.sampled_softmax._EVAL_CHUNK_NUM_ELEMENTS",
-            _EVAL_CHUNK_NUM_ELEMENTS,
+            "trajdl.loss.sampled_softmax.EVAL_CHUNK_NUM_ELEMENTS",
+            EVAL_CHUNK_NUM_ELEMENTS,
         )
         single = loss._forward_eval(embedding, targets, mask)
 

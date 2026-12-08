@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import logging
 from abc import ABC, abstractmethod
 from typing import Union
 
@@ -19,6 +20,8 @@ import lightning as L
 
 from ...common.enum import Mode
 from ..abstract import BaseLightningModel
+
+logger = logging.getLogger(__name__)
 
 
 class PretrainTrainFramework(BaseLightningModel, ABC):
@@ -42,7 +45,7 @@ class PretrainTrainFramework(BaseLightningModel, ABC):
             self._mode = Mode.from_string(mode)
         else:
             raise ValueError("`mode` should a str or a Mode instance")
-        print(f"{self.mode} mode.")
+        logger.info(f"{self.mode} mode.")
 
     @abstractmethod
     def init_from_pretrained_ckpt(self):

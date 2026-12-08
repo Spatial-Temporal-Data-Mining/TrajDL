@@ -363,7 +363,10 @@ class DeepMoveSample:
 
     def to(self, device: torch.device) -> "DeepMoveSample":
         return DeepMoveSample(
-            **{name: getattr(self, name).to(device) for name in self.__dataclass_fields__}
+            **{
+                name: getattr(self, name).to(device)
+                for name in self.__dataclass_fields__
+            }
         )
 
 

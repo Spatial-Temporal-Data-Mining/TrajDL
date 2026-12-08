@@ -13,7 +13,11 @@
 # limitations under the License.
 
 from .. import SimpleGridSystem, UniformDegreeGridSystem
-from .base import BaseGridSystem
+from .dataset import fit_boundary, locate_dataset
 
-BaseGridSystem.register(SimpleGridSystem)
-BaseGridSystem.register(UniformDegreeGridSystem)
+__all__ = [
+    "SimpleGridSystem",
+    "UniformDegreeGridSystem",
+    "fit_boundary",
+    "locate_dataset",
+]

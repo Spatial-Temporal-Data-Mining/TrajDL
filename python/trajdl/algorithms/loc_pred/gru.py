@@ -66,9 +66,7 @@ class GruLocPredictor(nn.Module):
         super().__init__()
         if output_size is None:
             if tokenizer is None:
-                raise ValueError(
-                    "either output_size or tokenizer must be provided"
-                )
+                raise ValueError("either output_size or tokenizer must be provided")
             output_size = len(load_tokenizer(tokenizer))
 
         self.embedding_layer = embedding_layer
@@ -123,10 +121,17 @@ class GruLocPredictor(nn.Module):
                 "embedding_layer is not set; either pass one to the constructor "
                 "or let the training framework inject it"
             )
-        his_len = (valid_len - pre_len).tolist()
+        # Hot path: the history lengths stay columnar —
+        # the legacy ``.tolist()`` silently normalized them to a CPU int64
+        # list, so the columnar form replays that contract explicitly
+        # (detach, dtype ``long``, host device) before the pack.
+        his_len = valid_len - pre_len
         emb = self.dropout(self.embedding_layer(full_seq))  # (B, T, D)
         packed = pack_padded_sequence(
-            emb, his_len, batch_first=True, enforce_sorted=False
+            emb,
+            his_len.detach().to(dtype=torch.long, device="cpu"),
+            batch_first=True,
+            enforce_sorted=False,
         )
         _, hidden = self.rnn(packed)  # hidden: (1, B, H)
         logits = self.out_linear(hidden.squeeze(0))  # (B, V)

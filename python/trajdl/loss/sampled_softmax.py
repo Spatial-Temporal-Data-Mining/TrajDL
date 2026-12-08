@@ -20,7 +20,7 @@ import torch
 from ..utils import tiny_value_of_dtype
 
 # eval 全量 softmax 的 logits 分块上限（元素数，fp32 下约 256MiB）
-_EVAL_CHUNK_NUM_ELEMENTS = 1 << 26
+EVAL_CHUNK_NUM_ELEMENTS = 1 << 26
 
 
 def _choice(num_words: int, num_samples: int, seed=None) -> Tuple[np.ndarray, int]:
@@ -102,7 +102,11 @@ class SampledSoftmaxLoss(torch.nn.Module):
     ) -> None:
         super().__init__()
 
-        assert num_samples < num_words
+        if num_samples >= num_words:
+            raise ValueError(
+                f"num_samples must be smaller than num_words, got "
+                f"num_samples={num_samples}, num_words={num_words}"
+            )
         self.use_sampled_softmax_in_eval = use_sampled_softmax_in_eval
 
         self.choice_func = _choice
@@ -176,7 +180,6 @@ class SampledSoftmaxLoss(torch.nn.Module):
             Since negative sampling is used, a sample that does not need its loss computed must also skip the negative-sampling part; for implementation convenience these elements are excluded where the loss is computed.
             In the current implementation, the logits of these elements are set to -min so that their value after softmax is 0 and they contribute no loss.
         """
-
         # want to compute (n, n_samples + 1) array with the log
         # probabilities where the first index is the true target
         # and the remaining ones are the the negative samples.
@@ -266,17 +269,16 @@ class SampledSoftmaxLoss(torch.nn.Module):
         targets: shape is (batch_size,)
         mask: shape is (batch_size,)
         """
-
         # evaluation mode, use full softmax
         w = self.w
         b = self.b
 
         # 分块计算全量 softmax：logits 形状为 (rows, num_classes)，
         # 在大词表 + B×T 摊平行数下单批可达数 GiB（V100-16G OOM 实证），
-        # 故按行动态分块，块内元素量不超过 _EVAL_CHUNK_NUM_ELEMENTS
+        # 故按行动态分块，块内元素量不超过 EVAL_CHUNK_NUM_ELEMENTS
         num_classes = w.shape[0]
         rows = embeddings.shape[0]
-        chunk_rows = max(1, _EVAL_CHUNK_NUM_ELEMENTS // num_classes)
+        chunk_rows = max(1, EVAL_CHUNK_NUM_ELEMENTS // num_classes)
 
         losses = []
         for start in range(0, rows, chunk_rows):
@@ -308,7 +310,6 @@ class SampledSoftmaxLoss(torch.nn.Module):
         true_expected_count: shape is (batch_size,)
         sampled_expected_count: shape is (n_samples,)
         """
-
         # based on: https://github.com/tensorflow/tensorflow/blob/master/tensorflow/core/kernels/range_sampler.h
         # https://github.com/tensorflow/tensorflow/blob/master/tensorflow/core/kernels/range_sampler.cc
 

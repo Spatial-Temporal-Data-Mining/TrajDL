@@ -65,9 +65,18 @@ class LocSeq:
     @start_ts.setter
     def start_ts(self, value: typing.Optional[builtins.int]) -> None: ...
     @ts_seq.setter
-    def ts_seq(self, value: typing.Optional[builtins.list[builtins.int]]) -> None: ...
+    def ts_seq(self, value: typing.Optional[builtins.list[builtins.int]]) -> None:
+        r"""
+        Contract C3 / G7: a `ts_seq` must have exactly one timestamp per
+        point; a length mismatch raises `ValueError` (assert policy).
+        """
     @seq.setter
-    def seq(self, value: builtins.list[typing.Optional[builtins.str]]) -> None: ...
+    def seq(self, value: builtins.list[typing.Optional[builtins.str]]) -> None:
+        r"""
+        Contract C3 / G7: replacing the location sequence must keep
+        `len(ts_seq) == len(seq)`; a mismatch raises `ValueError` (assert
+        policy) and leaves the container unchanged.
+        """
     def __eq__(self, other:builtins.object) -> builtins.bool: ...
     def __len__(self) -> builtins.int:
         r"""
@@ -84,7 +93,7 @@ class LocSeq:
     @classmethod
     def from_list(cls, seq:list, entity_id:typing.Optional[builtins.str]=None, ts_seq:typing.Optional[typing.Sequence[builtins.int]]=None) -> LocSeq:
         r"""
-        TODO: fix this comment. Build from a Python `List[str]`
+        Build from a Python `List[str]`
         
         Parameters
         ----------
@@ -93,6 +102,10 @@ class LocSeq:
         
         entity_id: Optional[str]
             Trajectory id
+        
+        ts_seq: Optional[Sequence[int]]
+            Timestamp sequence; when passed it must have the same length as
+            `seq` and be non-decreasing, otherwise an InvalidParams error is raised
         
         Returns
         ----------
@@ -169,6 +182,22 @@ class RectangleBoundary:
         """
     def to_web_mercator(self) -> RectangleBoundary: ...
     def to_wgs84(self) -> RectangleBoundary: ...
+    def expand(self, delta:builtins.float) -> RectangleBoundary:
+        r"""
+        Expand the boundary outward by ``delta`` on all four sides
+        
+        Parameters
+        ----------
+        delta: float
+            expansion distance; the min corner moves by ``-delta`` and the max corner
+            by ``+delta`` on both axes. ``0`` returns an equal boundary, negative
+            values shrink it.
+        
+        Returns
+        ----------
+        RectangleBoundary
+            the expanded boundary, with the coordinate system of each corner preserved
+        """
     def __getstate__(self) -> builtins.list[builtins.int]: ...
     def __setstate__(self, state:typing.Sequence[builtins.int]) -> None: ...
     def __getnewargs__(self) -> tuple[Coordinate, Coordinate]: ...
@@ -221,6 +250,32 @@ class SimpleGridSystem:
         """
     @staticmethod
     def _internal_from_py(boundary:RectangleBoundary, step_x:builtins.float, step_y:builtins.float, column_major:builtins.bool=False) -> SimpleGridSystem: ...
+    @staticmethod
+    def from_km(boundary:RectangleBoundary, height_km:builtins.float, width_km:builtins.float) -> SimpleGridSystem:
+        r"""
+        Build a grid from a boundary with cell sizes given in kilometers
+        
+        Follows the gmvsae benchmark convention: ``step_y = height_km / 110.574`` and
+        ``step_x = width_km / 111.320 / 0.99974``. Cell counts use **floor+1** semantics:
+        ``num = floor(span / step) + 1``, so an exactly-integer span yields one extra cell
+        (unlike the constructor, which uses ``ceil``). The grid is row-major.
+        
+        Parameters
+        ----------
+        boundary: RectangleBoundary
+            boundary of the grid (degree space)
+        
+        height_km: float
+            cell height in kilometers (maps to ``step_y``)
+        
+        width_km: float
+            cell width in kilometers (maps to ``step_x``)
+        
+        Returns
+        ----------
+        SimpleGridSystem
+            grid system with ``column_major=False``
+        """
     def __reduce__(self) -> tuple: ...
     def __len__(self) -> builtins.int: ...
     def __repr__(self) -> builtins.str: ...
@@ -273,7 +328,16 @@ class SimpleGridSystem:
     def transform_coord_into_grid_coord_seq(self, seq:typing.Any) -> builtins.list[GridCoord]:
         r"""
         Convert a longitude/latitude sequence into a grid-coordinate sequence
-        TODO: complete the docstring
+        
+        Parameters
+        ----------
+        seq: Trajectory
+            trajectory sequence
+        
+        Returns
+        ----------
+        List[GridCoord]
+            grid coordinate that each longitude/latitude coordinate is converted into
         """
     def locate_in_grid(self, coord:Coordinate) -> builtins.int:
         r"""
@@ -309,7 +373,16 @@ class SimpleGridSystem:
     def in_boundary_by_grid_coordinate(self, grid_coord:GridCoord) -> builtins.bool:
         r"""
         Check whether a grid coordinate lies inside the region
-        TODO: complete the docstring
+        
+        Parameters
+        ----------
+        grid_coord: GridCoord
+            grid coordinate to check
+        
+        Returns
+        ----------
+        bool
+            whether the grid coordinate lies inside the region
         """
     def to_grid_coordinate(self, loc:builtins.str) -> GridCoord:
         r"""
@@ -395,6 +468,21 @@ class SimpleGridSystem:
         List[Tuple[str, int]]
             ``(grid_symbol, token_id)`` list, length equals ``num_x_grids * num_y_grids``.
         """
+    def adjacent_cell_pairs(self) -> builtins.list[tuple[builtins.int, builtins.int]]:
+        r"""
+        Enumerate all adjacent cell id pairs (8-neighborhood, each unordered pair once)
+        
+        Four segments are emitted in order: vertical ``(x, y) -> (x, y+1)``, horizontal
+        ``(x, y) -> (x+1, y)``, diagonal ``(x, y) -> (x+1, y+1)`` and anti-diagonal
+        ``(x, y) -> (x+1, y-1)``. Ids follow the current ``column_major`` setting via
+        :meth:`locate_by_grid_coordinate`. For an ``nx x ny`` grid the count is
+        ``nx*(ny-1) + ny*(nx-1) + 2*(nx-1)*(ny-1)``; pairs are unique and never self-loops.
+        
+        Returns
+        ----------
+        List[Tuple[int, int]]
+            adjacent ``(cell_id_a, cell_id_b)`` pairs
+        """
     def __getstate__(self) -> builtins.list[builtins.int]: ...
     def __setstate__(self, state:typing.Sequence[builtins.int]) -> None: ...
 
@@ -417,7 +505,11 @@ class Trajectory:
     @start_ts.setter
     def start_ts(self, value: typing.Optional[builtins.int]) -> None: ...
     @ts_seq.setter
-    def ts_seq(self, value: typing.Optional[builtins.list[builtins.int]]) -> None: ...
+    def ts_seq(self, value: typing.Optional[builtins.list[builtins.int]]) -> None:
+        r"""
+        Contract C3 / G7: a `ts_seq` must have exactly one timestamp per
+        point; a length mismatch raises `ValueError` (assert policy).
+        """
     def __eq__(self, other:builtins.object) -> builtins.bool: ...
     def __len__(self) -> builtins.int:
         r"""
@@ -503,7 +595,7 @@ class TrajectoryView:
         r"""
         Length of the sequence
         """
-    def __new__(cls, table:typing.Any, idx:builtins.int, coord_system:typing.Optional[CoordinateSystem]=None) -> TrajectoryView: ...
+    def __new__(cls, table:typing.Any, idx:builtins.int, coord_system:CoordinateSystem) -> TrajectoryView: ...
     def to_web_mercator(self) -> Trajectory:
         r"""
         Convert the current trajectory view into a Trajectory container in the Web Mercator coordinate system
@@ -515,14 +607,19 @@ class TrajectoryView:
 
 class UniformDegreeGridSystem:
     r"""
-    Python binding of the uniform degree-space grid system (the UniTE basis).
+    Uniform degree-space grid system (the UniTE basis).
     
-    For the differences from [`PySimpleGridSystem`] see the `UniformDegreeGridSystem` docs: the binning
-    formula is `ceil((x - min) / span * num) - 1` + clip (boundary points go to the lower cell), and the
-    bounds are fitted from the data; tokens are row-major `grid_y * num_x + grid_x`, bit-for-bit identical
-    to UniTE `project_to_grid`. The locating interfaces directly accept raw longitude/latitude scalars/arrays
-    (the UniTE pipeline projects column-wise in batches and does not construct Coordinate objects).
+    Same member names and shapes as :class:`SimpleGridSystem`; the differences are in the binning:
+    ``num = ceil(span / delta)`` cells per axis and ``idx = clip(ceil((v - min) / span * num) - 1,
+    0, num - 1)``, so a point exactly on an inner cell edge goes to the lower cell and points
+    outside the boundary are clipped into the edge cells (there is no out-of-grid id). Cell ids are
+    row-major ``grid_y * num_x_grids + grid_x``, bit-for-bit identical to UniTE ``project_to_grid``.
+    
+    The grid lives in degree space: the boundary and every coordinate / sequence passed in must be
+    WGS84, anything else raises ``ValueError``.
     """
+    @property
+    def boundary(self) -> RectangleBoundary: ...
     @property
     def delta(self) -> builtins.float: ...
     @property
@@ -537,80 +634,274 @@ class UniformDegreeGridSystem:
     def num_x_grids(self) -> builtins.int: ...
     @property
     def num_y_grids(self) -> builtins.int: ...
-    def __new__(cls, min_x:builtins.float, max_x:builtins.float, min_y:builtins.float, max_y:builtins.float, delta:builtins.float) -> UniformDegreeGridSystem:
+    def __new__(cls, boundary:RectangleBoundary, delta:builtins.float) -> UniformDegreeGridSystem:
         r"""
         Constructor
         
         Parameters
         ----------
-        min_x: f64
-            lower bound of the x axis (longitude) (value fitted from the data)
-        max_x: f64
-            upper bound of the x axis (longitude)
-        min_y: f64
-            lower bound of the y axis (latitude)
-        max_y: f64
-            upper bound of the y axis (latitude)
-        delta: f64
-            grid step (degrees), 0.0015 on the UniTE basis
+        boundary: RectangleBoundary
+            WGS84 boundary of the grid (UniTE fits it from the data min/max)
+        
+        delta: float
+            grid step in degrees (0.0015 on the UniTE basis); ``num = ceil(span / delta)`` per axis
+        
+        Raises
+        ----------
+        ValueError
+            if ``delta`` is not a positive finite number, the bounds are not finite, ``max <= min``
+            on either axis, or the boundary is not WGS84
         """
     @staticmethod
-    def _internal_from_py(min_x:builtins.float, max_x:builtins.float, min_y:builtins.float, max_y:builtins.float, delta:builtins.float) -> UniformDegreeGridSystem: ...
+    def _internal_from_py(boundary:RectangleBoundary, delta:builtins.float) -> UniformDegreeGridSystem: ...
     def __reduce__(self) -> tuple: ...
     def __len__(self) -> builtins.int: ...
     def __repr__(self) -> builtins.str: ...
-    def in_bounds(self, x:builtins.float, y:builtins.float) -> builtins.bool:
+    def in_boundary(self, coord:Coordinate) -> builtins.bool:
         r"""
-        Check whether a raw coordinate lies inside the data bounds
-        """
-    def locate_in_grid(self, x:builtins.float, y:builtins.float) -> builtins.int:
-        r"""
-        Convert a raw coordinate into a grid id
+        Check whether a coordinate lies inside the boundary.
+        
+        Closed interval on both axes: ``min <= v <= max``. This differs from the half-open
+        ``RectangleBoundary.in_boundary``, because under the clip semantics a point on the max edge
+        belongs to the last cell.
         
         Parameters
         ----------
-        x: f64
-            longitude
-        y: f64
-            latitude
+        coord: Coordinate
+            WGS84 coordinate
+        
+        Returns
+        ----------
+        bool
+            whether the coordinate lies inside the closed boundary
+        
+        Raises
+        ----------
+        ValueError
+            if the coordinate is not WGS84
+        """
+    def in_boundary_seq(self, seq:typing.Any) -> builtins.list[builtins.bool]:
+        r"""
+        Element-wise :meth:`in_boundary` over a point sequence.
+        
+        Parameters
+        ----------
+        seq: Trajectory | TrajectoryView | List[List[float]]
+            WGS84 point sequence (a Python list is treated as WGS84)
+        
+        Returns
+        ----------
+        List[bool]
+            closed-boundary membership of each point
+        """
+    def locate_by_grid_coordinate(self, grid_coord:GridCoord) -> builtins.int:
+        r"""
+        Locate the cell id by grid coordinate (``grid_y * num_x_grids + grid_x``)
+        
+        Parameters
+        ----------
+        grid_coord: GridCoord
+            grid coordinate
         
         Returns
         ----------
         int
-            cell id (= grid_y * num_x_grids + grid_x, bit-for-bit identical to UniTE)
+            cell id
         """
-    def locate_in_grid_batch(self, xs:typing.Sequence[builtins.float], ys:typing.Sequence[builtins.float]) -> builtins.list[builtins.int]:
+    def transform_coord_into_grid_coord(self, coord:Coordinate) -> GridCoord:
         r"""
-        Batch locating: equal-length longitude/latitude arrays → cell id array (sequential implementation)
+        Convert a coordinate into a grid coordinate (clipped into the grid)
         
         Parameters
         ----------
-        xs: List[float]
-            longitude array
-        ys: List[float]
-            latitude array
+        coord: Coordinate
+            WGS84 coordinate
+        
+        Returns
+        ----------
+        GridCoord
+            grid coordinate; points outside the boundary are clipped into the edge cells
+        """
+    def coord_to_grid_symbol(self, coord:Coordinate) -> builtins.str:
+        r"""
+        Convert a coordinate into the grid symbol ``"G_{grid_x}_{grid_y}"``
+        
+        Parameters
+        ----------
+        coord: Coordinate
+            WGS84 coordinate
+        
+        Returns
+        ----------
+        str
+            grid symbol of the (clipped) cell
+        """
+    def transform_coord_into_grid_coord_seq(self, seq:typing.Any) -> builtins.list[GridCoord]:
+        r"""
+        Convert a point sequence into grid coordinates (clipped into the grid)
+        
+        Parameters
+        ----------
+        seq: Trajectory | TrajectoryView | List[List[float]]
+            WGS84 point sequence (a Python list is treated as WGS84)
+        
+        Returns
+        ----------
+        List[GridCoord]
+            grid coordinate of each point
+        """
+    def locate_in_grid(self, coord:Coordinate) -> builtins.int:
+        r"""
+        Convert a coordinate into a cell id
+        
+        Parameters
+        ----------
+        coord: Coordinate
+            WGS84 coordinate
+        
+        Returns
+        ----------
+        int
+            cell id ``grid_y * num_x_grids + grid_x``; points outside the boundary are clipped into
+            the edge cells, so the id is always in ``range(len(self))``
+        """
+    def locate_in_grid_seq(self, seq:typing.Any) -> builtins.list[builtins.int]:
+        r"""
+        Convert a point sequence into cell ids
+        
+        There is no ``unk_loc``: under the clip semantics every point maps to a cell of the grid.
+        
+        Parameters
+        ----------
+        seq: Trajectory | TrajectoryView | List[List[float]]
+            WGS84 point sequence (a Python list is treated as WGS84)
         
         Returns
         ----------
         List[int]
-            cell id array
+            cell id of each point
         """
-    def coord_to_grid_symbol(self, x:builtins.float, y:builtins.float) -> builtins.str:
+    def locate_in_grid_batch(self, coords:numpy.typing.NDArray[numpy.float64]) -> numpy.typing.NDArray[numpy.int64]:
         r"""
-        Convert a raw coordinate into a grid token symbol (format "G_{grid_x}_{grid_y}")
+        Batch locating: ``(N, 2)`` float64 array of ``[lng, lat]`` rows → ``(N,)`` int64 cell ids.
+        
+        The array is read in place (any strides); the coordinates are taken as WGS84. Same
+        clip semantics as :meth:`locate_in_grid`.
+        
+        Parameters
+        ----------
+        coords: numpy.ndarray[float64]
+            shape ``(N, 2)``, columns ``[lng, lat]``
+        
+        Returns
+        ----------
+        numpy.ndarray[int64]
+            shape ``(N,)``, cell ids
+        
+        Raises
+        ----------
+        ValueError
+            if the second dimension is not 2
+        TypeError
+            if ``coords`` is not a 2-D float64 array
         """
-    def to_grid_coordinate(self, cell_id:builtins.int) -> GridCoord:
+    def in_boundary_by_grid_coordinate(self, grid_coord:GridCoord) -> builtins.bool:
         r"""
-        Convert a cell id into a grid coordinate
+        Check whether a grid coordinate lies inside the grid
+        
+        Parameters
+        ----------
+        grid_coord: GridCoord
+            grid coordinate
+        
+        Returns
+        ----------
+        bool
+            ``0 <= grid_x < num_x_grids and 0 <= grid_y < num_y_grids``
+        """
+    def to_grid_coordinate(self, grid_symbol:builtins.str) -> GridCoord:
+        r"""
+        Convert a grid symbol into a grid coordinate
+        
+        Parameters
+        ----------
+        grid_symbol: str
+            grid symbol, format ``"G_{grid_x}_{grid_y}"``
+        
+        Returns
+        ----------
+        GridCoord
+            grid coordinate
+        
+        Raises
+        ----------
+        ValueError
+            if the symbol is malformed or outside the grid
         """
     def grid_coord_to_centroid_point(self, grid_coord:GridCoord) -> Coordinate:
         r"""
-        Convert a grid coordinate into the centroid coordinate
+        Convert a grid coordinate into the centroid coordinate of that cell
+        
+        Parameters
+        ----------
+        grid_coord: GridCoord
+            grid coordinate
+        
+        Returns
+        ----------
+        Coordinate
+            WGS84 centroid (cell width is ``span / num``)
+        """
+    def grid_symbol_to_centroid_coord(self, grid_symbol:builtins.str) -> Coordinate:
+        r"""
+        Convert one grid symbol into the centroid coordinate of that cell
+        
+        Parameters
+        ----------
+        grid_symbol: str
+            grid symbol, format ``"G_{grid_x}_{grid_y}"``
+        
+        Returns
+        ----------
+        Coordinate
+            WGS84 centroid
+        
+        Raises
+        ----------
+        ValueError
+            if the symbol is malformed or outside the grid
+        """
+    def grid_symbols_to_centroid_coords(self, grid_symbols:typing.Sequence[builtins.str]) -> builtins.list[Coordinate]:
+        r"""
+        Convert a group of grid symbols into the centroid coordinates of their cells
+        
+        Parameters
+        ----------
+        grid_symbols: List[str]
+            grid symbols, each in the format ``"G_{grid_x}_{grid_y}"``
+        
+        Returns
+        ----------
+        List[Coordinate]
+            WGS84 centroids, in input order
+        
+        Raises
+        ----------
+        ValueError
+            if any symbol is malformed or outside the grid
         """
     def enumerate_grid_symbols(self) -> builtins.list[tuple[builtins.str, builtins.int]]:
         r"""
-        Enumerate all cells: ``List[Tuple[str, int]]``, row-major with contiguous ids,
-        so ``UniteGridTokenizer`` can feed the vocabulary directly.
+        Enumerate all cells as ``(grid_symbol, cell_id)``, row-major (``grid_y`` outer).
+        
+        Length equals ``len(self)``, ids are ``0..len(self)`` without gaps and match
+        :meth:`locate_by_grid_coordinate`, so ``dict(grid.enumerate_grid_symbols())`` can feed a
+        vocabulary directly.
+        
+        Returns
+        ----------
+        List[Tuple[str, int]]
+            ``(grid_symbol, cell_id)`` pairs
         """
     def __getstate__(self) -> builtins.list[builtins.int]: ...
     def __setstate__(self, state:typing.Sequence[builtins.int]) -> None: ...
@@ -742,6 +1033,43 @@ def collect_token_symbols_for_trajcl(seqs:list, web_grid:SimpleGridSystem) -> bu
         List of all token symbols that occurred (unordered, no duplicates)
     """
 
+def consecutive_deltas(coords:typing.Sequence[tuple[builtins.float, builtins.float]], timestamps:typing.Sequence[builtins.int], radius_km:builtins.float=6371.0, zero_first:builtins.bool=True) -> tuple[builtins.list[builtins.float], builtins.list[builtins.float]]:
+    r"""
+    Consecutive point-to-point distance (km) and time deltas of a trajectory
+    
+    Used for feature construction (e.g. STLSTM / GMVSAE): for each consecutive
+    pair of points, computes the haversine distance and the timestamp difference.
+    
+    Parameters
+    ----------
+    coords: list[tuple[float, float]]
+        ``(lng, lat)`` pairs in degrees, one per point
+    
+    timestamps: list[int]
+        One timestamp per point; must have the same length as ``coords``
+    
+    radius_km: float, optional
+        Sphere radius in kilometers, default 6371.0 (mean Earth radius)
+    
+    zero_first: bool, optional
+        If True (default), the outputs have the same length as the input and
+        the first element of each is 0.0; element ``i > 0`` describes the step
+        from point ``i-1`` to point ``i``. If False, the outputs have length
+        ``len(coords) - 1`` and element ``i`` describes the step from point
+        ``i`` to point ``i+1``.
+    
+    Returns
+    ----------
+    tuple[list[float], list[float]]
+        ``(dists, dts)``: consecutive distances in kilometers and consecutive
+        timestamp differences. Empty input yields two empty lists.
+    
+    Raises
+    ------
+    ValueError
+        If ``coords`` and ``timestamps`` have different lengths
+    """
+
 def convert_coords_to_locseq(seq:typing.Any, web_grid:SimpleGridSystem, gps_boundary:RectangleBoundary, unk_loc:builtins.str, bos_token:typing.Optional[builtins.str]=None, eos_token:typing.Optional[builtins.str]=None) -> builtins.list[builtins.str]:
     r"""
     Convert a longitude/latitude sequence into a location sequence, filtering out consecutive duplicate locations
@@ -831,7 +1159,7 @@ def downsample_split_traj(seq:typing.Any, rate:builtins.float) -> tuple[Trajecto
         The two trajectories after splitting and downsampling
     """
 
-def downsampling(seq:typing.Any, rate:builtins.float, keep_endpoints:builtins.bool=True, allow_empty:builtins.bool=False) -> Trajectory:
+def downsampling(seq:typing.Any, rate:builtins.float, keep_endpoints:builtins.bool=True, allow_empty:builtins.bool=False, min_length:builtins.int=0) -> Trajectory:
     r"""
     Downsample a trajectory
     
@@ -848,6 +1176,12 @@ def downsampling(seq:typing.Any, rate:builtins.float, keep_endpoints:builtins.bo
     
     allow_empty: bool, optional
         Whether the generated sequence is allowed to have length 0, default False
+    
+    min_length: int, optional
+        Minimum number of points the result must contain, default 0 (no retry).
+        If a sampling pass yields fewer points, the entire trajectory is re-drawn
+        (fresh Bernoulli trials for every point), up to 1000 attempts; if the
+        guarantee still cannot be met, an error is raised.
     
     Returns
     ----------
@@ -936,6 +1270,33 @@ def get_traj_schema() -> pyarrow.Schema:
     so Rust remains the single source of truth.
     """
 
+def haversine_km(lng1:builtins.float, lat1:builtins.float, lng2:builtins.float, lat2:builtins.float, radius_km:builtins.float=6371.0) -> builtins.float:
+    r"""
+    Great-circle distance between two WGS84 points via the haversine formula
+    
+    Parameters
+    ----------
+    lng1: float
+        Longitude of the first point, in degrees
+    
+    lat1: float
+        Latitude of the first point, in degrees
+    
+    lng2: float
+        Longitude of the second point, in degrees
+    
+    lat2: float
+        Latitude of the second point, in degrees
+    
+    radius_km: float, optional
+        Sphere radius in kilometers, default 6371.0 (mean Earth radius)
+    
+    Returns
+    ----------
+    float
+        The great-circle distance in kilometers
+    """
+
 def mask_trajectory(seq:typing.Any, ratio:builtins.float, min_length:builtins.int=2) -> Trajectory:
     r"""
     Randomly mask (remove) the given ratio of points in a trajectory
@@ -958,6 +1319,44 @@ def mask_trajectory(seq:typing.Any, ratio:builtins.float, min_length:builtins.in
     ----------
     Trajectory
         The masked trajectory
+    """
+
+def perturb_locseq(seq:LocSeq, grid:SimpleGridSystem, level:builtins.int, prob:builtins.float, keep_endpoints:builtins.bool=True) -> LocSeq:
+    r"""
+    Perturb a location sequence by shifting grid symbols to adjacent cells
+    
+    For each symbol, with probability `prob` one of the 8 adjacent-cell offsets
+    (Moore neighborhood) is drawn uniformly and applied, scaled by `level`.
+    If the target cell falls outside the grid, the original symbol is kept.
+    `None` entries are passed through unchanged.
+    
+    Parameters
+    ----------
+    seq: LocSeq
+        Location sequence of grid symbols (format ``"G_x_y"``)
+    
+    grid: SimpleGridSystem
+        The grid system the symbols belong to
+    
+    level: int
+        Positive multiplier applied to the drawn offset (>= 1)
+    
+    prob: float
+        Per-symbol perturbation probability, in [0, 1].
+        0.0 returns the sequence unchanged without touching the RNG.
+    
+    keep_endpoints: bool, optional
+        Whether the first and last elements are never perturbed, default True
+    
+    Returns
+    ----------
+    LocSeq
+        The perturbed location sequence (same length as the input)
+    
+    Note
+    ----
+    Uses the shared seedable RNG: call :func:`seed_augmentation_rng` first to
+    make the output reproducible.
     """
 
 def random_subsample(seq:typing.Any, rate:builtins.float) -> Trajectory:
@@ -1045,6 +1444,47 @@ def subset_trajectory(seq:typing.Any, ratio:builtins.float) -> Trajectory:
     ----------
     Trajectory
         The extracted contiguous sub-trajectory
+    """
+
+def traj_to_image(seq:typing.Any, boundary:RectangleBoundary, img_width:builtins.int, img_height:builtins.int, pixel_per_cell:builtins.int=2) -> numpy.typing.NDArray[numpy.uint8]:
+    r"""
+    Convert a trajectory to a grayscale image (2D numpy array).
+    
+    This function replicates the TrjSR paper's rendering pipeline:
+    1. Map each trajectory point (Web Mercator) to a grid cell
+    2. Count how many times each cell is visited
+    3. Assign grayscale intensity: ``min(105 + count * 50, 255)``
+    4. Each cell occupies ``pixel_per_cell × pixel_per_cell`` pixels
+    
+    The same function handles both HR and LR images — just pass
+    different ``img_width`` / ``img_height`` parameters.
+    
+    Parameters
+    ----------
+    seq : Trajectory
+        Input trajectory. Must be in **Web Mercator** coordinate system.
+    boundary : RectangleBoundary
+        Region bounding box (Web Mercator coordinate system).
+    img_width : int
+        Output image width in pixels (HR: 324, LR: 162).
+    img_height : int
+        Output image height in pixels (HR: 256, LR: 128).
+    pixel_per_cell : int
+        Number of pixels per cell side (default: 2).
+    
+    Returns
+    -------
+    numpy.ndarray
+        A ``uint8`` array of shape ``(img_height, img_width)``.
+        Background pixels are 0; visited cells have intensity
+        ``min(105 + visit_count * 50, 255)``.
+    
+    Raises
+    ------
+    TrajDLError
+        If the trajectory is not in Web Mercator coordinate system,
+        or if ``pixel_per_cell`` is 0, or if image dimensions are
+        not evenly divisible by ``pixel_per_cell``.
     """
 
 def truncated_gaussian_distort(seq:typing.Any, mu:builtins.float=0.0, sigma:builtins.float=0.5, factor:builtins.float=100.0, bound:builtins.float=100.0, rate:builtins.float=1.0) -> Trajectory:
