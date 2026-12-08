@@ -1,0 +1,150 @@
+{
+  "fit": {
+    "seed_everything": 42,
+    "trainer": {
+      "accelerator": "auto",
+      "strategy": "auto",
+      "devices": "auto",
+      "num_nodes": 1,
+      "precision": "32-true",
+      "logger": null,
+      "callbacks": [
+        {
+          "class_path": "lightning.pytorch.callbacks.EarlyStopping",
+          "init_args": {
+            "monitor": "val_acc1",
+            "min_delta": 0.0,
+            "patience": 10,
+            "verbose": false,
+            "mode": "max",
+            "strict": true,
+            "check_finite": true,
+            "stopping_threshold": null,
+            "divergence_threshold": null,
+            "check_on_train_epoch_end": null,
+            "log_rank_zero_only": false
+          }
+        },
+        {
+          "class_path": "lightning.pytorch.callbacks.ModelCheckpoint",
+          "init_args": {
+            "dirpath": null,
+            "filename": "model-{epoch:03d}-{val_acc1:.6f}",
+            "monitor": "val_acc1",
+            "verbose": false,
+            "save_last": null,
+            "save_top_k": 3,
+            "save_on_exception": false,
+            "save_weights_only": false,
+            "mode": "max",
+            "auto_insert_metric_name": true,
+            "every_n_train_steps": null,
+            "train_time_interval": null,
+            "every_n_epochs": null,
+            "save_on_train_epoch_end": null,
+            "enable_version_counter": true
+          }
+        },
+        {
+          "class_path": "trajdl.utils.EpochLogPrinter"
+        }
+      ],
+      "fast_dev_run": false,
+      "max_epochs": 50,
+      "min_epochs": null,
+      "max_steps": -1,
+      "min_steps": null,
+      "max_time": null,
+      "limit_train_batches": null,
+      "limit_val_batches": null,
+      "limit_test_batches": null,
+      "limit_predict_batches": null,
+      "overfit_batches": 0.0,
+      "val_check_interval": null,
+      "check_val_every_n_epoch": 1,
+      "num_sanity_val_steps": null,
+      "log_every_n_steps": null,
+      "enable_checkpointing": null,
+      "enable_progress_bar": false,
+      "enable_model_summary": null,
+      "accumulate_grad_batches": 1,
+      "gradient_clip_val": null,
+      "gradient_clip_algorithm": null,
+      "deterministic": null,
+      "benchmark": null,
+      "inference_mode": true,
+      "use_distributed_sampler": true,
+      "profiler": null,
+      "detect_anomaly": false,
+      "barebones": false,
+      "plugins": [
+        {
+          "class_path": "lightning.pytorch.plugins.io.AsyncCheckpointIO",
+          "init_args": {
+            "checkpoint_io": null
+          }
+        }
+      ],
+      "sync_batchnorm": false,
+      "reload_dataloaders_every_n_epochs": 0,
+      "default_root_dir": "output/foursquare_tky/train",
+      "enable_autolog_hparams": true,
+      "model_registry": null
+    },
+    "model": {
+      "class_path": "trajdl.algorithms.ctle.CTLETrainingFramework",
+      "init_args": {
+        "embedding_type": "tp",
+        "embedding_dim": 128,
+        "max_len": 100,
+        "num_layers": 4,
+        "n_heads": 8,
+        "tokenizer": "output/foursquare_tky/tokenizer.json",
+        "hidden_size": 512,
+        "dropout": 0.1,
+        "predictor": {
+          "class_path": "trajdl.algorithms.loc_pred.erpp.ErppNextLocPredictor",
+          "init_args": {
+            "embedding_layer": null,
+            "embedding_dim": 128,
+            "lstm_hidden_size": 512,
+            "fc_hidden_size": 512,
+            "output_size": null,
+            "tokenizer": "output/foursquare_tky/tokenizer.json",
+            "num_layers": 2,
+            "dropout": 0.1
+          }
+        },
+        "mode": "train",
+        "optimizer_type": "adam",
+        "learning_rate": 0.0001,
+        "ctle_detach": false,
+        "pretrained_ckpt_folder": "output/foursquare_tky/pretrain/lightning_logs/version_0/checkpoints"
+      }
+    },
+    "data": {
+      "class_path": "trajdl.datasets.modules.loc_pred.NextLocPredDataModule",
+      "init_args": {
+        "tokenizer": "output/foursquare_tky/tokenizer.json",
+        "train_ds_path": "output/foursquare_tky/train_ds",
+        "val_ds_path": "output/foursquare_tky/val_ds",
+        "test_ds_path": "output/foursquare_tky/test_ds",
+        "train_table": null,
+        "val_table": null,
+        "test_table": null,
+        "train_batch_size": 64,
+        "val_batch_size": 64,
+        "train_sampler": null,
+        "val_sampler": null,
+        "num_cpus": -1,
+        "use_collate_for_inference_in_test": true,
+        "pre_len": 3
+      }
+    },
+    "run_dir": null,
+    "optimizer": null,
+    "lr_scheduler": null,
+    "ckpt_path": null,
+    "weights_only": null
+  }
+}
