@@ -31,7 +31,7 @@ from . import load_tokenizer_test_func
 def test_locseq_tokenizer(
     locseq_tokenizer: LocSeqTokenizer, test_locseqs: List[LocSeq]
 ):
-    path = os.path.join(FOLDER, "test_locseq_tokenizer.pkl")
+    path = os.path.join(FOLDER, "test_locseq_tokenizer.json")
     locseq_tokenizer.save_pretrained(path)
 
     samples = test_locseqs[:5]

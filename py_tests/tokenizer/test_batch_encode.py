@@ -80,9 +80,7 @@ def test_batch_matches_per_row_list_input(tokenizer, add_bos, add_eos):
 @pytest.mark.parametrize("add_bos", [False, True])
 @pytest.mark.parametrize("add_eos", [False, True])
 def test_batch_matches_per_row_list_scalar_input(tokenizer, add_bos, add_eos):
-    scalars = [
-        pa.scalar(s, type=pa.list_(pa.string())) for s in SEQS
-    ]
+    scalars = [pa.scalar(s, type=pa.list_(pa.string())) for s in SEQS]
     flat, offsets = tokenizer.encode_locseq_batch(
         scalars, add_bos=add_bos, add_eos=add_eos
     )
@@ -99,15 +97,24 @@ def test_batch_matches_per_row_sliced_table(tokenizer, add_bos, add_eos):
     table = pa.table({"loc": pa.array(SEQS, type=pa.list_(pa.string()))})
     for start, length in ((0, len(SEQS)), (1, 3), (2, 2)):
         col = table.slice(start, length)["loc"]
-        flat, offsets = tokenizer.encode_locseq_batch(col, add_bos=add_bos, add_eos=add_eos)
-        ref_flat, ref_offsets = _reference(tokenizer, SEQS[start : start + length], add_bos, add_eos)
+        flat, offsets = tokenizer.encode_locseq_batch(
+            col, add_bos=add_bos, add_eos=add_eos
+        )
+        ref_flat, ref_offsets = _reference(
+            tokenizer, SEQS[start : start + length], add_bos, add_eos
+        )
         np.testing.assert_array_equal(flat, ref_flat)
         np.testing.assert_array_equal(offsets, ref_offsets)
 
 
 def test_empty_column(tokenizer):
     col = pa.chunked_array([pa.array([], type=pa.list_(pa.string()))])
-    for kwargs in ({}, {"add_bos": True}, {"add_eos": True}, {"add_bos": True, "add_eos": True}):
+    for kwargs in (
+        {},
+        {"add_bos": True},
+        {"add_eos": True},
+        {"add_bos": True, "add_eos": True},
+    ):
         flat, offsets = tokenizer.encode_locseq_batch(col, **kwargs)
         assert flat.shape == (0,) and flat.dtype == np.int64
         np.testing.assert_array_equal(offsets, [0])

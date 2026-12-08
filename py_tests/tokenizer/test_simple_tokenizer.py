@@ -51,7 +51,7 @@ def test_simple_tokenizer():
 
     vocab = {"a": 0, "b": 1}
     tokenizer = SimpleTokenizer.from_vocab(init_vocab=vocab)
-    path = os.path.join(FOLDER, "test_simple_tokenizer.pkl")
+    path = os.path.join(FOLDER, "test_simple_tokenizer.json")
     tokenizer.save_pretrained(path)
 
     def test_tokenizer(tokenizer: SimpleTokenizer):
