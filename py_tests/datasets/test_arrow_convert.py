@@ -56,14 +56,16 @@ def test_varlen_padded_matches_as_py_reference():
 
 
 def test_varlen_padded_empty_and_min_len():
-    values, offsets = flat_values_offsets(pa.chunked_array([pa.array([], type=pa.list_(pa.int64()))]))
+    values, offsets = flat_values_offsets(
+        pa.chunked_array([pa.array([], type=pa.list_(pa.int64()))])
+    )
     out = varlen_to_padded(values, offsets, pad_value=0, min_len=5)
     assert out.shape == (0, 5)
 
 
 def test_flat_values_offsets_sliced_table():
     # 回归：DataLoader __getitems__ 对大表 slice 后 .values 与 .offsets 覆盖不一致
-    # （云上 tuler 实证：values 40630 vs offsets[-1] 38425）→ flatten + 基址重定
+    # （外部调度容器 tuler 实证：values 40630 vs offsets[-1] 38425）→ flatten + 基址重定
     for list_type in (pa.list_(pa.int64()), pa.large_list(pa.int64())):
         lst = pa.array([[1, 2], [3], [], [4, 5, 6], [7]], type=list_type)
         table = pa.table({"col": lst})
@@ -71,7 +73,10 @@ def test_flat_values_offsets_sliced_table():
         values, offsets = flat_values_offsets(sliced["col"])
         assert offsets[0] == 0
         assert len(values) == int(offsets[-1])
-        rows = [values[offsets[i] : offsets[i + 1]].tolist() for i in range(len(offsets) - 1)]
+        rows = [
+            values[offsets[i] : offsets[i + 1]].tolist()
+            for i in range(len(offsets) - 1)
+        ]
         assert rows == [[3], [], [4, 5, 6]]
         # 与未切片子集的 flat 读逐位一致
         v_ref, o_ref = flat_values_offsets(
