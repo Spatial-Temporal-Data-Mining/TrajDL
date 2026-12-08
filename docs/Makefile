@@ -21,7 +21,7 @@ apidoc:
 		--separate \
 		--module-first \
 		-o api/trajdl \
-		../src/trajdl \
+		../python/trajdl \
 
 	@rm -rf api/trajdl/modules.rst
 	@sed -i"" -e "s/trajdl package/TrajDL/" api/trajdl/trajdl.rst

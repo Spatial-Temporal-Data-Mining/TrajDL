@@ -5,28 +5,27 @@ jupytext:
     extension: .md
     format_name: myst
     format_version: 0.13
-    jupytext_version: 1.16.4
+    jupytext_version: 1.16.6
 kernelspec:
   display_name: Python 3 (ipykernel)
   language: python
   name: python3
 ---
-
 # BaseArrowDataSet
 
 ```{attention}
-在1.0.0版本发布前，当前文档的内容可能会发生变化。
+Before the 1.0.0 release, the content of this document may change.
 ```
 
-`BaseArrowDataset`是`TrajDL`在模型训练时主要使用的数据集，它的底层数据全都是用`pyarrow.Table`进行存储的，这就意味着`BaseArrowDataset`与任何支持`Arrow`的工具都是可以打通的。在`Python`科学计算领域里与`Arrow`关系紧密的框架有`Polars`，`Pandas`等，当然还有`Spark`。这些框架可以利用**支持`Arrow`的特性**直接与`BaseArrowDataset`进行交互。
+`BaseArrowDataset` is the dataset class that `TrajDL` mainly uses for model training. Its underlying data is stored entirely as `pyarrow.Table`s. `pyarrow.Table` is the interchange currency of the `Arrow` ecosystem, so any `Arrow`-aware framework — `Polars` and `Spark` among them — can exchange data with `BaseArrowDataset` simply by exporting, or accepting, an `Arrow` table. TrajDL's own table surface is deliberately narrow: `pyarrow.Table` is the only table form any TrajDL dataset entry point accepts (see `init_from_table` below); dataframes from other table libraries enter through their Arrow export (for `Polars`, `df.to_arrow()`) — the shipped training runtime itself runs without `Polars`.
 
 +++
 
 ## init_from_table
 
-`BaseArrowTable`有一个`init_from_table`的方法，支持直接从`polars.DataFrame`，`pandas.DataFrame`，`pyarrow.Table`加载数据到`BaseArrowTable`内。这个方法要求用户清楚的知道`BaseArrowTable`的schema。
+`BaseArrowDataset` has an `init_from_table` method that loads data directly from a `pyarrow.Table` into a `BaseArrowDataset`. This method requires the user to know the schema of `BaseArrowDataset` clearly. For location-sequence datasets that do not need a coordinate system (`LocSeqDataset`), simply pass `None` for the `coord_system` parameter; for trajectory sequences (`TrajectoryDataset`), pass the corresponding `CoordinateSystem`.
 
-我们以`LocSeqDataset`为例进行讲解，我们首先可以通过`.schema()`方法获取其`pyarrow.Table`的schema。
+We will walk through the explanation with `LocSeqDataset`. First, we can obtain the schema of its `pyarrow.Table` via the `.schema()` method.
 
 ```{code-cell} ipython3
 from trajdl.datasets import LocSeqDataset
@@ -36,12 +35,12 @@ from trajdl.datasets import LocSeqDataset
 LocSeqDataset.schema()
 ```
 
-可以看到，一共有六列，并且每一列都有已经设置好的类型，那么如果我们拿到一个符合这个schema的`pyarrow.Table`，就可以直接构建一个`LocSeqDataset`，我们用`Polars`做一个演示。
+As you can see, there are four columns, each with a type that is already set. So if we have a `pyarrow.Table` that matches this schema, we can build a `LocSeqDataset` directly. We will demonstrate this with `Polars`.
 
 ```{code-cell} ipython3
 import polars as pl
 
-# 构建一个只有2列的DataFrame
+# Build a DataFrame with only 2 columns
 df = pl.DataFrame({
     "seq": [
         ["a", "b", "c"],
@@ -54,13 +53,13 @@ df.head()
 ```
 
 ```{code-cell} ipython3
-# 转换成pyarrow.Table看一下
+# Convert to a pyarrow.Table and take a look
 df.to_arrow()
 ```
 
 ```{code-cell} ipython3
-# 通过init_from_arrow可以直接加载
-ds = LocSeqDataset.init_from_arrow(df.to_arrow())
+# init_from_arrow loads it directly (location sequences need no coordinate system, so pass None for coord_system)
+ds = LocSeqDataset.init_from_arrow(df.to_arrow(), coord_system=None)
 ds
 ```
 
@@ -76,57 +75,57 @@ ds.seq
 ds.entity_id
 ```
 
-可以看到，我们通过`Polars`构建了一个简单的`polars.DataFrame`，里面只有3条序列，并且只有2个属性，这两个属性与`LocSeqDataset`定义的一致，`Polars`底层的`Arrow Table`就可以快速导入到`LocSeqDataset`里面，因为使用的是`Arrow`，底层没有发生数据拷贝，因此这个转换的性能是极高的。
+As you can see, we used `Polars` to build a simple `polars.DataFrame` containing just 3 sequences with only 2 attributes, and both attributes match what `LocSeqDataset` defines. The `Arrow Table` underlying `Polars` can be imported into the `LocSeqDataset` quickly; because `Arrow` is used, no data copy happens underneath, so this conversion is extremely fast.
 
-同理，这种转换也支持`Pandas`，`PyArrow`等其他工具。
-
-```{code-cell} ipython3
-df.to_pandas()
-```
+`init_from_arrow` takes the `pyarrow.Table` directly — the form every `Arrow`-aware framework can export.
 
 ```{code-cell} ipython3
 import pyarrow as pa
 
-# 从pandas加载
-arrow_table = pa.Table.from_pandas(df.to_pandas())
-LocSeqDataset.init_from_arrow(arrow_table)
+# Load from polars via Arrow
+arrow_table = df.to_arrow()
+LocSeqDataset.init_from_arrow(arrow_table, coord_system=None)
 ```
 
-当然，为了方便使用，`TrajDL`将上述的`DataFrame`进行了统一封装，得到了`init_from_table`方法
+For convenience, `TrajDL` funnels every table input through the `init_from_table` method, the single table funnel of the dataset surface, which accepts the one coherent form: `pyarrow.Table`.
 
 ```{code-cell} ipython3
 help(LocSeqDataset.init_from_table)
 ```
 
 ```{code-cell} ipython3
-LocSeqDataset.init_from_table(df)
+LocSeqDataset.init_from_table(df.to_arrow(), coord_system=None)
 ```
 
-```{code-cell} ipython3
-LocSeqDataset.init_from_table(df.to_pandas())
-```
+The accepted set is closed: anything that is not a `pyarrow.Table` — for instance a plain list of row dicts, or a dataframe from another table library that was not exported to Arrow first — is rejected up front with a `ValueError` naming the accepted shape, instead of being half-parsed into a broken dataset.
 
 ```{code-cell} ipython3
-LocSeqDataset.init_from_table(df.to_arrow())
+try:
+    LocSeqDataset.init_from_table(
+        [{"seq": ["a", "b", "c"], "entity_id": "1"}], coord_system=None
+    )
+except ValueError as err:
+    print(err)
 ```
 
 ```{tip}
-`TrajDL`建议用户使用`Polars`框架，因为`Polars`框架在单机上的性能比较好，其数据类型多样，而且与`Arrow`的交互非常清晰。
+`TrajDL` recommends `Polars` as the preprocessing companion on a single machine: it delivers strong performance, offers diverse data types, and interacts with `Arrow` in a very clear way — and its `df.to_arrow()` export is exactly the door into the dataset surface.
 ```
 
 +++
 
-接下来我们已`TrajectoryDataset`为例来实验一下。
+Next, let's try the same thing with `TrajectoryDataset`.
 
 ```{code-cell} ipython3
 from trajdl.datasets.open_source.conf import PortoDataset
 
-# 只取前两条数据作为演示
+# Take only the first two rows for the demo
 df = PortoDataset().load().head(2)
 df.head()
 ```
 
 ```{code-cell} ipython3
+from trajdl import CoordinateSystem
 from trajdl.datasets import TrajectoryDataset
 
 TrajectoryDataset.schema()
@@ -135,13 +134,13 @@ TrajectoryDataset.schema()
 ```{code-cell} ipython3
 import polars as pl
 
-# 取出轨迹，TAXI_ID作为entity_id
+# Extract the trajectories, using TAXI_ID as entity_id
 new_df = df.select(pl.col("POLYLINE").alias("seq"), pl.col("TAXI_ID").cast(pl.String).alias("entity_id"))
 new_df.head()
 ```
 
 ```{code-cell} ipython3
-ds = TrajectoryDataset.init_from_table(new_df)
+ds = TrajectoryDataset.init_from_table(new_df.to_arrow(), coord_system=CoordinateSystem.Wgs84)
 ds
 ```
 
@@ -155,8 +154,43 @@ ds.entity_id
 
 ```{tip}
 
-本文讲解了`BaseArrowDataset`是如何与支持`Arrow`的框架进行交互的，这种交互方式跨过了单条序列`BaseSeq`，直接从科学计算框架的底层数据进行加载，避免了数据拷贝，极大了优化了数据集的构建速度。并且基于`Arrow`的数据集在`Pytorch`框架使用多进程`DataLoader`的时候可以显著减少内存使用。
+This section explained how `BaseArrowDataset` interacts with `Arrow`-aware frameworks through the Arrow interchange form. This style of interaction bypasses the single-sequence `BaseSeq` and loads directly from the table data of `Arrow`-aware frameworks, avoiding data copies and greatly speeding up dataset construction. In addition, `Arrow`-based datasets significantly reduce memory usage when used with `PyTorch`'s multi-process `DataLoader`.
 
+```
+
++++
+
+# About shared memory
+
+`BaseArrowDataset` provides the context manager `share`, which writes the data into shared memory: entering the `share` context yields a `shm_handle`, which records where the dataset lives in shared memory (a dict from table names to shared-memory file paths); these files are cleaned up automatically when the context exits.
+
+The user can then rebuild the dataset via `load_from_shm` (zero-copy).
+
+```{code-cell} ipython3
+# Write the data to shared memory and rebuild the dataset on it
+with ds.share() as shm_handle:
+    # shm_handle points to the dataset's location in shared memory
+    print(shm_handle)
+
+    # Rebuild the dataset
+    TrajectoryDataset.load_from_shm(shm_handle)
+```
+
+This approach is useful for single-machine parallel processing:
+
+```{code-cell} ipython3
+from joblib import Parallel, delayed
+
+def process_traj(shm_handle: dict, traj_idx: int) -> int:
+    # Load the dataset from shared memory, get the traj_idx-th trajectory, read its length and return it
+    return len(TrajectoryDataset.load_from_shm(shm_handle).get_view(traj_idx))
+
+
+with ds.share() as shm_handle:
+    Parallel(n_jobs=-1)(
+        delayed(process_traj)(shm_handle, traj_idx)
+        for traj_idx in range(len(ds))
+    )
 ```
 
 ```{code-cell} ipython3

@@ -1,6 +1,6 @@
 # Advanced
 
-`TrajDL`的一些高级用法会在这个章节进行讲解。
+This chapter covers some advanced usage of `TrajDL`.
 
 ```{toctree}
 :maxdepth: 1
