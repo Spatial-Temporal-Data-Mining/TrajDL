@@ -208,7 +208,8 @@ class TestT2VECSampler:
         self, pair_dataset: T2VECPairDataset, tokenizer: T2VECTokenizer
     ):
         """src counts stored tokens; trg adds 2 for BOS/EOS, matching the
-        original t2vec length convention used by the bucket ladder."""
+        original t2vec length convention used by the bucket ladder.
+        """
         src_lengths = T2VECSampler._seq_lengths(pair_dataset.src_dataset)
         trg_lengths = T2VECSampler._seq_lengths(pair_dataset.trg_dataset)
 

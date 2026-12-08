@@ -255,3 +255,41 @@ def test_t2vec(t2vec_tokenizer: T2VECTokenizer):
 
         batch = T2VECSample(src, lengths, target)
         output = model.compute_loss(batch)
+
+
+def test_t2vec_word2vec_pickle_wiring(tmp_path, t2vec_tokenizer):
+    """embedding_path 走 gensim pickle 读取：T2VEC 必须把 allow_gensim_pickle
+    透传给 Word2VecEmbedding（默认拒绝点名 kwarg，opt-in 时告警放行）。
+    """
+    from gensim.models import Word2Vec
+
+    k = 3
+    knn_indices_path = tmp_path / "knn_indices.npy"
+    knn_distances_path = tmp_path / "knn_distances.npy"
+    np.save(knn_indices_path, np.zeros((len(t2vec_tokenizer), k), dtype=np.int64))
+    np.save(knn_distances_path, np.zeros((len(t2vec_tokenizer), k), dtype=np.float64))
+    model_path = tmp_path / "tiny_w2v.model"
+    Word2Vec(
+        sentences=[list("abcdef")],
+        vector_size=12,
+        window=2,
+        min_count=1,
+        sg=1,
+        workers=1,
+        seed=42,
+        epochs=1,
+    ).save(str(model_path))
+
+    kwargs = dict(
+        embedding_dim=12,
+        hidden_size=12,
+        tokenizer=t2vec_tokenizer,
+        knn_indices_path=str(knn_indices_path),
+        knn_distances_path=str(knn_distances_path),
+        embedding_path=str(model_path),
+    )
+    with pytest.raises(ValueError, match="allow_gensim_pickle"):
+        T2VEC(**kwargs)
+    with pytest.warns(RuntimeWarning, match="arbitrary code"):
+        model = T2VEC(**kwargs, allow_gensim_pickle=True)
+    assert model.embedding.embedding_dim == 12

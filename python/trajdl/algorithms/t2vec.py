@@ -58,7 +58,6 @@ class StackingGRU(nn.Module):
         output: (batch_size, hidden_size)
         hidden_states: (num_layers, batch, hidden_size)
         """
-
         hidden_states = []
         output = src
         for layer_idx, gru in enumerate(self.grus):
@@ -150,7 +149,6 @@ class DecoderWithAttention(nn.Module):
         ----------
         output: (batch_size, seq_len, hidden_size)
         """
-
         # (batch_size, seq_len) => (batch_size, seq_len, embedding_dim)
         embed = self.embedding_layer(x)
 
@@ -254,6 +252,7 @@ class T2VEC(BaseLightningModel):
         num_layers: int = 1,
         bidirectional_encoder: bool = False,
         embedding_path: Optional[str] = None,
+        allow_gensim_pickle: bool = False,
         freeze_embedding: bool = False,
         dis_decay_speed: float = 0.008,
         dropout: float = 0.0,
@@ -285,6 +284,11 @@ class T2VEC(BaseLightningModel):
         embedding_path: Optional[str], optional
             path to the pre-trained location embeddings, default is None; when not passed in, SimpleEmbedding is used
 
+        allow_gensim_pickle: bool, optional
+            explicit opt-in for reading ``embedding_path`` through gensim's
+            pickle-based loader (arbitrary code execution risk); refused by
+            default, forwarded to :class:`Word2VecEmbedding`
+
         freeze_embedding: bool, optional
             whether to freeze the location embedding during training, default is False
 
@@ -312,7 +316,11 @@ class T2VEC(BaseLightningModel):
         tokenizer = load_tokenizer(tokenizer=tokenizer)
         vocab_size = len(tokenizer)
         self.embedding = (
-            Word2VecEmbedding(tokenizer=tokenizer, model_path=embedding_path)
+            Word2VecEmbedding(
+                tokenizer=tokenizer,
+                model_path=embedding_path,
+                allow_gensim_pickle=allow_gensim_pickle,
+            )
             if tokenizer and embedding_path
             else SimpleEmbedding(tokenizer=tokenizer, embedding_dim=embedding_dim)
         )
@@ -355,6 +363,7 @@ class T2VEC(BaseLightningModel):
         self.loss_fn = nn.KLDivLoss(reduction="sum")
         self._padding_value = tokenizer.pad
 
+    @torch.no_grad()
     def forward(self, batch: T2VECSample) -> torch.Tensor:
         """
         Inference logic
@@ -368,7 +377,6 @@ class T2VEC(BaseLightningModel):
         torch.Tensor, shape is (batch_size, hidden_size)
 
         """
-
         # vec shape is (num_layers, batch_size, hidden_size)
         vec, _ = self.encode(batch)
 
@@ -394,7 +402,6 @@ class T2VEC(BaseLightningModel):
         batch_size: int
 
         """
-
         target = batch.target
 
         # (num_layers, batch_size, hidden_size), (batch_size, seq_length, hidden_size)
@@ -435,7 +442,6 @@ class T2VEC(BaseLightningModel):
         ----------
         batch: T2VECSample
         """
-
         loss, batch_size = self.compute_loss(batch)
         self.log("train_loss", loss, batch_size=batch_size)
         return loss

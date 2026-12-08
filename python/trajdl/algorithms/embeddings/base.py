@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import warnings
 from abc import abstractmethod
 
 import torch
@@ -153,6 +154,11 @@ class Word2VecEmbedding(BaseTokenEmbeddingLayer):
         Tokenizer
     model_path : str
         Path to the Word2Vec model file.
+    allow_gensim_pickle : bool, optional
+        Explicit opt-in for unpickling ``model_path`` through gensim's
+        pickle-based loaders, which execute arbitrary code from the file.
+        Refused by default; see
+        :meth:`load_pretrained_word2vec_embeddings`.
 
     Methods
     -------
@@ -160,10 +166,17 @@ class Word2VecEmbedding(BaseTokenEmbeddingLayer):
         Computes the Word2Vec embeddings for the input tokens.
     """
 
-    def __init__(self, tokenizer: AbstractTokenizer, model_path: str):
+    def __init__(
+        self,
+        tokenizer: AbstractTokenizer,
+        model_path: str,
+        allow_gensim_pickle: bool = False,
+    ):
         super(Word2VecEmbedding, self).__init__()
         self.embedding = self.load_pretrained_word2vec_embeddings(
-            tokenizer=tokenizer, word2vec_model_path=model_path
+            tokenizer=tokenizer,
+            word2vec_model_path=model_path,
+            allow_gensim_pickle=allow_gensim_pickle,
         )
 
     @property
@@ -171,7 +184,10 @@ class Word2VecEmbedding(BaseTokenEmbeddingLayer):
         return self.embedding.embedding_dim
 
     def load_pretrained_word2vec_embeddings(
-        self, tokenizer: AbstractTokenizer, word2vec_model_path: str
+        self,
+        tokenizer: AbstractTokenizer,
+        word2vec_model_path: str,
+        allow_gensim_pickle: bool = False,
     ) -> nn.Embedding:
         """
         load word2vec embeddings
@@ -180,7 +196,27 @@ class Word2VecEmbedding(BaseTokenEmbeddingLayer):
         ``Word2Vec`` model (as saved by ``scripts/word2vec.py``) or a
         ``KeyedVectors`` file (as exported by ``W2VTrainingFramework``).
         Both go through the same tokenizer alignment below.
+
+        Both gensim loaders (``Word2Vec.load`` / ``KeyedVectors.load``) are
+        pickle-based: reading a third-party model file executes arbitrary code
+        embedded in it. The read therefore requires the explicit
+        ``allow_gensim_pickle=True`` opt-in; without it this method refuses the
+        file, and with it a :class:`RuntimeWarning` is emitted.
         """
+        if not allow_gensim_pickle:
+            raise ValueError(
+                f"{word2vec_model_path}: gensim's Word2Vec.load()/KeyedVectors.load"
+                "() are pickle-based — loading this file executes arbitrary code "
+                "embedded in it; pass allow_gensim_pickle=True only for model "
+                "files you trust"
+            )
+        warnings.warn(
+            f"loading {word2vec_model_path} through gensim's pickle-based loader "
+            "executes arbitrary code embedded in the file (opted in via "
+            "allow_gensim_pickle=True)",
+            RuntimeWarning,
+            stacklevel=2,
+        )
         try:
             model = Word2Vec.load(word2vec_model_path)
             wv = model.wv

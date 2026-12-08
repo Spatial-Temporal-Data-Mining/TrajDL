@@ -16,6 +16,7 @@
 
 from typing import List
 
+import numpy as np
 import pyarrow as pa
 import pytest
 from trajdl import LocSeq, LocSeqView
@@ -109,6 +110,26 @@ class TestT2VECPairDataset:
         for src_view, trg_view in results:
             assert isinstance(src_view, LocSeqView)
             assert isinstance(trg_view, LocSeqView)
+
+    def test_getitems_flat_and_nested_shapes_equivalent(
+        self, src_dataset: LocSeqDataset, trg_dataset: LocSeqDataset
+    ):
+        """Named fast-path equivalence ([36] disposition): the flat all-int
+        branch and the nested numpy-array branch must return the same pairs.
+        """
+        dataset = T2VECPairDataset(src_dataset, trg_dataset)
+        as_ints = dataset.__getitems__([0, 5, 15, 29])
+        variants = {
+            "numpy-scalars": [np.int64(0), np.int32(5), np.int64(15), np.int64(29)],
+            "nested-ndarray": [np.array([0, 5, 15, 29], dtype=np.int64)],
+            "nested-lists": [[0, 5], [15, 29]],
+        }
+        for name, indices in variants.items():
+            results = dataset.__getitems__(indices)
+            assert len(results) == len(as_ints), name
+            for (src_a, trg_a), (src_b, trg_b) in zip(as_ints, results):
+                assert src_a.seq == src_b.seq, name
+                assert trg_a.seq == trg_b.seq, name
 
     def test_src_view_length(
         self, src_dataset: LocSeqDataset, trg_dataset: LocSeqDataset

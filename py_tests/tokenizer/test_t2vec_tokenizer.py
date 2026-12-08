@@ -24,15 +24,18 @@ from trajdl.tokenizers.t2vec import T2VECTokenizer
 
 
 def test_t2vec_tokenizer(
-    t2vec_tokenizer: T2VECTokenizer, traj_samples: List[Trajectory]
+    t2vec_tokenizer: T2VECTokenizer,
+    traj_samples: List[Trajectory],
+    tmp_path,
 ):
     samples = traj_samples[:5]
     for traj in samples:
         t2vec_tokenizer.encode_traj(traj)
 
-    # TODO: 新增序列化支持
-    # path = os.path.join(FOLDER, "test_t2vec_tokenizer.pkl")
-    # t2vec_tokenizer.save_pretrained(path)
+    # JSON save/load roundtrip (the trajdl_tokenizer JSON format made this
+    # possible; formerly blocked on "TODO: 新增序列化支持").
+    path = tmp_path / "test_t2vec_tokenizer.json"
+    t2vec_tokenizer.save_pretrained(path)
 
     with open("py_tests/data/t2vec_tokenized_results.json", "rb") as f:
         with_bos_and_eos_result = orjson.loads(f.read())
@@ -97,16 +100,9 @@ def test_t2vec_tokenizer(
 
         assert len(tokenizer.nearest_hot_map) != 0
 
-    # TODO: 新增序列化支持
-    # tokenizers = [
-    #     (t2vec_tokenizer, True),
-    #     (T2VECTokenizer.load_pretrained(path), False),
-    # ]
     tokenizers = [
         (t2vec_tokenizer, True),
+        (T2VECTokenizer.load_pretrained(path), False),
     ]
     for tokenizer, has_nearest_hot_map in tokenizers:
         test_tokenizer(tokenizer=tokenizer, has_nearest_hot_map=has_nearest_hot_map)
-
-    # TODO: 增加序列化支持
-    # load_tokenizer_test_func(tokenizer=t2vec_tokenizer, path=path)

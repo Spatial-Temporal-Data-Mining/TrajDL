@@ -155,7 +155,9 @@ def test_simple_embedding(t2vec_tokenizer: T2VECTokenizer):
 
 def test_word2vec_embedding(t2vec_tokenizer: T2VECTokenizer, test_word2vec: Word2Vec):
     emb_layer = Word2VecEmbedding(
-        tokenizer=t2vec_tokenizer, model_path=WORD2VEC_MODEL_PATH
+        tokenizer=t2vec_tokenizer,
+        model_path=WORD2VEC_MODEL_PATH,
+        allow_gensim_pickle=True,
     )
     assert emb_layer.embedding_dim == EMBEDDING_DIM
 
@@ -180,6 +182,25 @@ def test_word2vec_embedding(t2vec_tokenizer: T2VECTokenizer, test_word2vec: Word
         )
 
     check_freeze(emb_layer=emb_layer, tokenizer=t2vec_tokenizer)
+
+
+def test_word2vec_embedding_refuses_pickle_without_opt_in(
+    t2vec_tokenizer: T2VECTokenizer, test_word2vec: Word2Vec
+):
+    """gensim 的 Word2Vec.load/KeyedVectors.load 走 pickle：默认必须拒绝点名风险。"""
+    with pytest.raises(ValueError, match="allow_gensim_pickle"):
+        Word2VecEmbedding(tokenizer=t2vec_tokenizer, model_path=WORD2VEC_MODEL_PATH)
+
+
+def test_word2vec_embedding_pickle_opt_in_warns(
+    t2vec_tokenizer: T2VECTokenizer, test_word2vec: Word2Vec
+):
+    with pytest.warns(RuntimeWarning, match="executes arbitrary code"):
+        Word2VecEmbedding(
+            tokenizer=t2vec_tokenizer,
+            model_path=WORD2VEC_MODEL_PATH,
+            allow_gensim_pickle=True,
+        )
 
 
 def test_node2vec_embedding():
