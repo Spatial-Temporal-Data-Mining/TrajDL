@@ -36,18 +36,25 @@ use crate::{
 /// allow_empty: bool, optional
 ///     Whether the generated sequence is allowed to have length 0, default False
 ///
+/// min_length: int, optional
+///     Minimum number of points the result must contain, default 0 (no retry).
+///     If a sampling pass yields fewer points, the entire trajectory is re-drawn
+///     (fresh Bernoulli trials for every point), up to 1000 attempts; if the
+///     guarantee still cannot be met, an error is raised.
+///
 /// Returns
 /// ----------
 /// Trajectory
 ///     The downsampled trajectory data
 #[gen_stub_pyfunction]
 #[pyfunction]
-#[pyo3(signature = (seq, rate, keep_endpoints=true, allow_empty=false))]
+#[pyo3(signature = (seq, rate, keep_endpoints=true, allow_empty=false, min_length=0))]
 pub fn downsampling(
     seq: &Bound<'_, PyAny>,
     rate: f64,
     keep_endpoints: bool,
     allow_empty: bool,
+    min_length: usize,
 ) -> PyResult<PyTrajectory> {
     let seq = PyTrajectoryType::try_from(seq)?;
     Ok(PyTrajectory(ops::downsampling(
@@ -55,6 +62,7 @@ pub fn downsampling(
         rate,
         keep_endpoints,
         allow_empty,
+        min_length,
     )?))
 }
 

@@ -13,9 +13,12 @@
 // limitations under the License.
 
 //! Algorithm implementations for trajectory deep learning.
+//!
+//! This module contains core algorithm logic (not Python bindings):
+//! - `t2vec`: T2Vec algorithm functions
+//! - `trajcl`: TrajCL algorithm functions
 
-// TODO(WIREUP): algorithm modules land with their own slices; the final
-// reference list is restored in the wire-up.
 pub mod t2vec;
 pub mod tale_forest;
 pub mod trajcl;
+pub mod trjsr;

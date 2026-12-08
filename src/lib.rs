@@ -23,18 +23,12 @@ pub mod tokenizer;
 use pyo3::prelude::*;
 
 use crate::algo::t2vec::convert_coords_to_locseq;
-use crate::binding::algo::tale_forest::build_tale_huffman_forest;
-use crate::binding::algo::trajcl::generate_spatial_features;
 use crate::spatial::coord::{Coordinate, CoordinateSystem, GridCoord};
 use crate::tokenizer::locseq::count_locations;
 use crate::tokenizer::t2vec::count_locations_for_t2vec;
 use crate::tokenizer::trajcl::{
     collect_token_symbols_for_trajcl, convert_traj_to_locseq_with_coords,
 };
-
-// TODO(WIREUP): remaining algorithm-specific registrations are added by their
-// slices:
-// - binding::algo::trjsr::traj_to_image
 
 #[pymodule]
 fn trajdl_rust<'py>(m: &Bound<'py, PyModule>) -> PyResult<()> {
@@ -45,8 +39,18 @@ fn trajdl_rust<'py>(m: &Bound<'py, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(count_locations, m)?)?;
     m.add_function(wrap_pyfunction!(collect_token_symbols_for_trajcl, m)?)?;
     m.add_function(wrap_pyfunction!(convert_traj_to_locseq_with_coords, m)?)?;
-    m.add_function(wrap_pyfunction!(generate_spatial_features, m)?)?;
-    m.add_function(wrap_pyfunction!(build_tale_huffman_forest, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        crate::binding::algo::trajcl::generate_spatial_features,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        crate::binding::algo::trjsr::traj_to_image,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        crate::binding::algo::tale_forest::build_tale_huffman_forest,
+        m
+    )?)?;
 
     // Datasets: schema + RecordBatch builders (Rust fast path)
     m.add_function(wrap_pyfunction!(
@@ -100,6 +104,22 @@ fn trajdl_rust<'py>(m: &Bound<'py, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(crate::binding::ops::random_subsample, m)?)?;
     m.add_function(wrap_pyfunction!(
         crate::binding::ops::downsample_split_traj,
+        m
+    )?)?;
+
+    // Ops: distance / deltas
+    m.add_function(wrap_pyfunction!(
+        crate::binding::ops::delta::haversine_km,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        crate::binding::ops::delta::consecutive_deltas,
+        m
+    )?)?;
+
+    // Ops: grid perturbation
+    m.add_function(wrap_pyfunction!(
+        crate::binding::ops::grid_perturb::perturb_locseq,
         m
     )?)?;
 

@@ -12,8 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+pub mod delta;
 pub mod distort;
 pub mod downsample;
+pub mod grid_perturb;
 pub mod simplify;
 
 use pyo3::{Bound, PyAny, PyResult, pyfunction};
@@ -24,11 +26,13 @@ use crate::{
     ops,
 };
 
+pub use self::delta::{consecutive_deltas, haversine_km};
 pub use self::distort::{
     batch_downsample_and_distort, distort as distort_fn, distort_split_traj, gaussian_distort,
     truncated_gaussian_distort,
 };
 pub use self::downsample::{downsample_split_traj, downsampling, random_subsample};
+pub use self::grid_perturb::perturb_locseq;
 
 /// Given one trajectory, split the trajectory sequence by odd and even indices
 ///
@@ -47,7 +51,7 @@ pub fn split_trajectory_by_parity(
     seq: &Bound<'_, PyAny>,
 ) -> PyResult<(PyTrajectory, PyTrajectory)> {
     let seq = PyTrajectoryType::try_from(seq)?;
-    let (traj_even, traj_odd) = ops::split_trajectory_by_parity(&seq);
+    let (traj_even, traj_odd) = ops::split_trajectory_by_parity(&seq)?;
     Ok((PyTrajectory(traj_even), PyTrajectory(traj_odd)))
 }
 

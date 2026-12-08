@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// TODO(WIREUP): algorithm bindings land with their own slices; the final
-// reference list is restored in the wire-up.
 pub mod t2vec;
 pub mod tale_forest;
 pub mod trajcl;
+pub mod trjsr;
