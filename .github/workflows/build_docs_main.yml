@@ -1,58 +1,40 @@
 # NOTE: these workflows only run when the repository is mirrored to GitHub.
 name: Build Latest Docs
 
+# Docs are intentionally NOT part of the push/release CI: the full Sphinx build
+# is slow and is not a release gate.  Run this workflow manually when the
+# rolling documentation branch needs to be refreshed.
 on:
-  workflow_run:
-    workflows: ["Test TrajDL on branch main"]
-    types:
-      - completed
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Documentation branch to deploy to
+        required: true
+        default: main
 
 permissions:
   contents: read
 
 jobs:
   build:
-    # Rebuild/deploy docs only when the branch chain actually concluded
-    # success; the 'completed' event type alone also fires on failure.
-    if: github.event.workflow_run.conclusion == 'success'
-
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.12"]
 
     steps:
     - uses: actions/checkout@v4
 
-    - name: Set up Python ${{ matrix.python-version }}
+    - name: Set up Python 3.12
       uses: actions/setup-python@v5
       with:
-        python-version: ${{ matrix.python-version }}
+        python-version: "3.12"
 
-    - name: Download artifacts from the branch run
-      uses: actions/download-artifact@v4
-      with:
-        name: dist-main-${{ github.event.workflow_run.head_sha }}
-        path: dist
-        run-id: ${{ github.event.workflow_run.id }}
-        github-token: ${{ secrets.GITHUB_TOKEN }}
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
 
-    - name: Install TrajDL from the built wheel (locked docs group)
+    - name: Install locked docs tooling and build
       run: |
-        python -m pip install --upgrade pip
-        python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-        # Version-agnostic glob: never hardcode the release version in the wheel name.
-        PYTHON_VERSION=${{ matrix.python-version }}
-        PYTHON_VERSION_NO_DOT="${PYTHON_VERSION/./}"
-        WHL=$(ls dist/trajdl-*cp${PYTHON_VERSION_NO_DOT}*.whl | head -1)
-        python -m pip install "${WHL}"
-        python -m pip install uv
+        python -m pip install --upgrade pip uv
         uv sync --frozen --extra cpu --group docs
-
-    - name: Build docs
-      run: |
-        source .venv/bin/activate
+        uv run maturin develop --release
         cd docs && make -j 4 html && cd ..
 
     - name: Checkout documentation repository
@@ -70,7 +52,7 @@ jobs:
         cd docs-repo
         git config user.name "GitHub Actions"
         git config user.email "actions@github.com"
-        BRANCH="${{ github.event.workflow_run.head_branch }}"
+        BRANCH="${{ inputs.branch }}"
         git checkout -b "$BRANCH" || git checkout "$BRANCH"
         rm -rf *
         cp -r ../docs/build/html/ .

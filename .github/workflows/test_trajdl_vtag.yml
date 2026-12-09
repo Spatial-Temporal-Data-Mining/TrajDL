@@ -4,11 +4,11 @@ name: Test TrajDL on tag v
 # Tag rehearsal chain: everything a v* tag triggers EXCEPT the real PyPI
 # upload.  It verifies the tag, builds wheels and the sdist once through the
 # shared reusable workflow, installs the wheels on every supported Python,
-# runs the default test face against the installed package, renders the
-# versioned documentation, signs the artifacts, opens a draft GitHub Release
-# and publishes the rehearsal to TestPyPI.  The real PyPI upload is a
-# separate human act: run publish_to_pypi.yml for the tag when the rehearsal
-# is judged good.
+# runs the default test face against the installed package, signs the
+# artifacts, opens a draft GitHub Release and publishes the rehearsal to
+# TestPyPI.  Documentation builds are intentionally manual (see
+# build_docs_main.yml).  The real PyPI upload is a separate human act: run
+# publish_to_pypi.yml for the tag when the rehearsal is judged good.
 
 on:
   push:
@@ -104,52 +104,6 @@ jobs:
 
     - name: Test with pytest (default face; hermetic, no dataset cache)
       run: uv run pytest -s
-
-  docs:
-    name: Build versioned docs
-    needs: [version_gate]
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v4
-
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v5
-      with:
-        python-version: "3.12"
-
-    # Docs render from the checked-out tag: the package is built from the
-    # same source the tag names, with the locked docs group.  No artifact
-    # coupling to the wheel jobs, so docs latency never gates the release.
-    - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Install locked docs tooling and build
-      run: |
-        python -m pip install --upgrade pip uv
-        uv sync --frozen --extra cpu --group docs
-        uv run maturin develop --release
-        cd docs && make -j 4 html && cd ..
-
-    - name: Checkout documentation repository
-      uses: actions/checkout@v4
-      with:
-        repository: Spatial-Temporal-Data-Mining/TrajDL-docs
-        token: ${{ secrets.PAT_FOR_DOCS }}
-        path: docs-repo
-        fetch-depth: 0
-
-    - name: Deploy to documentation repository
-      run: |
-        cd docs-repo
-        git config user.name "GitHub Actions"
-        git config user.email "actions@github.com"
-        git checkout -b ${{ github.ref_name }} || git checkout ${{ github.ref_name }}
-        rm -rf *
-        cp -r ../docs/build/html/ .
-        cp ../.readthedocs.yaml .
-        git add .
-        git commit -m "Update documentation from source repository" || echo "No changes to commit"
-        git push origin ${{ github.ref_name }}
 
   publish_testpypi_and_release:
     name: Sign, draft GitHub Release, publish to TestPyPI
