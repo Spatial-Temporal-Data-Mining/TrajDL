@@ -20,12 +20,18 @@ In this document, we will implement the TrajMamba algorithm with `TrajDL`. TrajM
 * Training and inference of the TrajMamba model: two-stage distillation pre-training, destination-prediction fine-tuning and testing, then trajectory-embedding inference
 
 ```{note}
+This page requires the optional `trajdl[mamba]` kernels (`mamba-ssm` and
+`causal-conv1d`) and a CUDA GPU. It is executed in the local GPU documentation
+build; a CPU-only documentation runner cannot execute this page.
+```
+
+```{note}
 The benchmark reproduction consumes the authors' compressed corpus artifacts (`AUTHOR_PROCESSED_DIR`: the keep-0/keep-5 corpora produced by the authors' stay-point/steady-pace compression; see `scripts/benchmark/trajmamba/README.md`) — those artifacts come from the authors' reference-implementation run and are not published through this project's hub channels, while the hub cache supplies the auxiliary tables: the pois/road_info tables and the road/POI text embeddings (`unite_chengdu_embedding`, bit-for-bit identical to the authors' released npy files). This page therefore derives the corpus inline from the hub-cached `UniTE_chengdu` trips table — the same source data the authors compress — with their `cal_high_order_features` formulas and their [5, 120] point-count cut (extended by one point so the pred_len = 5 destination-prediction split keeps input points), rebuilds the road-segment adjacency from road_info plus the demo training corpus (the vectorized equivalent the benchmark falls back to when the authors' road_meta npz is absent), and substitutes the uncompressed trips for the compressed corpora as the demo-surface analog of the keep-0 corpus. The upstream text-embedding assets are referenced by size/shape only, never as raw vectors. The paper-protocol numbers and their basis are documented in [TrajMamba](../available_algorithms/trajmamba.md).
 ```
 
 ## Loading and preprocessing the Chengdu trajectory data
 
-The [UniTE Chengdu dataset](../data/open_source_dataset.md) is a road-network-matched vehicle trajectory dataset of the city of Chengdu; its `trips` table is a point-level table with one row per GPS point (`trip` marks the trajectory, `seq_i` the point order, `road` the matched road segment) — the same layout as the authors' trips tables that `TripColumnarStore` consumes. Here we load it with `TrajDL`'s `UniteChengduDataset` interface and keep complete points only.
+The [UniTE Chengdu dataset](../data/open_source_dataset.md) is a road-network-matched vehicle trajectory dataset of the city of Chengdu; its `trips` table stores one row per trip with list columns `seq` ([lon, lat] pairs), `time`, `road` and `road_prop`. The demo explodes those lists to point grain, assigns a within-trip `seq_i`, and keeps complete points only — the same layout the authors' point-level trips tables provide to `TripColumnarStore`. Here we load it with `TrajDL`'s `UniteChengduDataset` interface.
 
 ```{code-cell} ipython3
 import numpy as np
@@ -35,19 +41,31 @@ from trajdl.datasets.open_source.conf import UniteChengduDataset
 MIN_TRIP_LEN, MAX_TRIP_LEN = 6, 120  # the authors' [5, 120] cut + one point for the pred_len = 5 split
 NUM_TRAIN, NUM_VAL, NUM_TEST = 2000, 500, 500
 
-chengdu = UniteChengduDataset()
-points = (
-    chengdu.load(table="trips", return_as="pl")
-    .sort(["trip", "seq_i"])
-    .filter(
-        pl.col("lng").is_not_null()
-        & pl.col("lng").is_not_nan()
-        & pl.col("lat").is_not_null()
-        & pl.col("lat").is_not_nan()
-        & pl.col("time").is_not_null()
-        & pl.col("road").is_not_null()
-        & pl.col("road").is_not_nan()
+def explode_trips(trips: pl.DataFrame) -> pl.DataFrame:
+    """Expand UniTE trip-grain list columns to one row per GPS point."""
+    return (
+        trips.explode("seq", "time", "road", "road_prop")
+        .with_columns(
+            pl.col("seq").arr.get(0).alias("lng"),
+            pl.col("seq").arr.get(1).alias("lat"),
+            pl.int_range(pl.len()).over("trip").alias("seq_i"),
+        )
+        .sort(["trip", "seq_i"])
     )
+
+
+chengdu = UniteChengduDataset()
+# Cap the demo pool before exploding the list columns; the full trips table
+# carries ~140k trips / millions of points.
+raw = chengdu.load(table="trips", return_as="pl").head(10000)
+points = explode_trips(raw).filter(
+    pl.col("lng").is_not_null()
+    & pl.col("lng").is_not_nan()
+    & pl.col("lat").is_not_null()
+    & pl.col("lat").is_not_nan()
+    & pl.col("time").is_not_null()
+    & pl.col("road").is_not_null()
+    & pl.col("road").is_not_nan()
 )
 print(f"rows after completeness filter: {points.height}")
 points.head(5)
@@ -166,7 +184,7 @@ road_info = chengdu.load(table="road_info", return_as="pl")
 pois = chengdu.load(table="pois", return_as="pl")
 tables = {"road_info": road_info, "pois": pois}
 for table in ("road_embed", "poi_embed"):
-    tables[table] = embed_ds.load(table=table, return_as="pl").sort("id").drop("id").to_numpy()
+    tables[table] = embed_ds.load(table=table, return_as="pl").sort("id")["embed"].to_numpy()
     np.save(demo_dir / f"{table}.npy", tables[table])
 np.save(demo_dir / "poi_coors.npy", pois[["lng", "lat"]].to_numpy())
 print(

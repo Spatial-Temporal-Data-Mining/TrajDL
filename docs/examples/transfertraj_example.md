@@ -25,7 +25,7 @@ The pipeline fact source is `scripts/benchmark/transfertraj/` (the self-containe
 
 ## Loading and preprocessing the Chengdu and Xi'an trajectory data
 
-The [UniTE Chengdu and Xi'an datasets](../data/open_source_dataset.md) are road-network-matched vehicle trajectory datasets; the `trips` table is a point-level table with one row per GPS point (`trip` marks the trajectory, `seq_i` the point order, `road` the matched road segment) and `trip_info` one row per trip (departure/arrival time, length in km, driver). Here we load both cities with `TrajDL`'s `UniteChengduDataset` / `UniteXianDataset` interfaces.
+The [UniTE Chengdu and Xi'an datasets](../data/open_source_dataset.md) are road-network-matched vehicle trajectory datasets; the `trips` table stores one row per trip with list columns `seq` ([lon, lat] pairs), `time`, `road` and `road_prop`, while `trip_info` stores one row per trip (departure/arrival time, length in km, driver). The demo explodes the trip lists to point grain and assigns a within-trip `seq_i`. Here we load both cities with `TrajDL`'s `UniteChengduDataset` / `UniteXianDataset` interfaces.
 
 ```{code-cell} ipython3
 import numpy as np
@@ -46,11 +46,32 @@ embedding_datasets = {
     "chengdu": UniteChengduEmbeddingDataset(),
     "xian": UniteXianEmbeddingDataset(),
 }
-trips = {
-    city: ds.load(table="trips", return_as="pl").sort(["trip", "seq_i"], maintain_order=True)
-    for city, ds in city_datasets.items()
-}
+def explode_trips(trips: pl.DataFrame) -> pl.DataFrame:
+    """Expand UniTE trip-grain list columns to one row per GPS point."""
+    return (
+        trips.explode("seq", "time", "road", "road_prop")
+        .with_columns(
+            pl.col("seq").arr.get(0).alias("lng"),
+            pl.col("seq").arr.get(1).alias("lat"),
+            pl.int_range(pl.len()).over("trip").alias("seq_i"),
+        )
+        .sort(["trip", "seq_i"])
+    )
+
+
+TRIP_BUDGET = 6000  # trip_info head taken before the row-order 8:1:1 split
+raw_trips = {city: ds.load(table="trips", return_as="pl") for city, ds in city_datasets.items()}
 trip_info = {city: ds.load(table="trip_info", return_as="pl") for city, ds in city_datasets.items()}
+# Cap the demo pool before exploding the list columns; the full trips tables
+# carry ~140k trips / millions of points per city.
+trips = {
+    city: explode_trips(
+        raw_trips[city].filter(
+            pl.col("trip").is_in(trip_info[city].head(TRIP_BUDGET)["trip"].to_list())
+        )
+    )
+    for city in city_datasets
+}
 print({city: (len(trips[city]), len(trip_info[city])) for city in trips})
 trips["chengdu"].head(5)
 ```
@@ -62,7 +83,6 @@ from pathlib import Path
 
 MIN_TRIP_LEN, MAX_TRIP_LEN = 6, 120
 NUM_TRAIN, NUM_VAL, NUM_TEST = 2000, 500, 500
-TRIP_BUDGET = 6000  # trip_info head taken before the row-order 8:1:1 split
 demo_dir = Path("output/transfertraj_demo")
 
 
@@ -156,8 +176,8 @@ def build_city_assets(city):
     pois = ds.load(table="pois", return_as="pl")
     road_info = ds.load(table="road_info", return_as="pl")
     embed_ds = embedding_datasets[city]
-    poi_embed = embed_ds.load(table="poi_embed", return_as="pl").sort("id").drop("id").to_numpy().astype(np.float32)
-    road_embed = embed_ds.load(table="road_embed", return_as="pl").sort("id").drop("id").to_numpy().astype(np.float32)
+    poi_embed = embed_ds.load(table="poi_embed", return_as="pl").sort("id")["embed"].to_numpy().astype(np.float32)
+    road_embed = embed_ds.load(table="road_embed", return_as="pl").sort("id")["embed"].to_numpy().astype(np.float32)
     assert len(poi_embed) == len(pois), f"poi embed/coords row count mismatch: {len(poi_embed)} vs {len(pois)}"
     assert len(road_embed) == len(road_info), f"road embed/coords row count mismatch: {len(road_embed)} vs {len(road_info)}"
     zone = UTM_ZONES[city]

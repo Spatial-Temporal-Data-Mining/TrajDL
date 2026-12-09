@@ -25,11 +25,24 @@ The benchmark reproduction trains on the authors' released WorldTrace sample cor
 
 ## Loading and preprocessing the Chengdu trajectory data
 
-The [UniTE Chengdu dataset](../data/open_source_dataset.md) is a road-network-matched vehicle trajectory dataset of the city of Chengdu; its `trips` table is a point-level table with one row per GPS point (`trip` marks the trajectory, `seq_i` the point order). Here we load it with `TrajDL`'s `UniteChengduDataset` interface.
+The [UniTE Chengdu dataset](../data/open_source_dataset.md) is a road-network-matched vehicle trajectory dataset of the city of Chengdu; its `trips` table stores one row per trip with list columns `seq` ([lon, lat] pairs), `time`, `road` and `road_prop`. The demo explodes those lists to point grain and assigns a within-trip `seq_i`. Here we load it with `TrajDL`'s `UniteChengduDataset` interface.
 
 ```{code-cell} ipython3
 import polars as pl
 from trajdl.datasets.open_source.conf import UniteChengduDataset
+
+def explode_trips(trips: pl.DataFrame) -> pl.DataFrame:
+    """Expand UniTE trip-grain list columns to one row per GPS point."""
+    return (
+        trips.explode("seq", "time", "road", "road_prop")
+        .with_columns(
+            pl.col("seq").arr.get(0).alias("lng"),
+            pl.col("seq").arr.get(1).alias("lat"),
+            pl.int_range(pl.len()).over("trip").alias("seq_i"),
+        )
+        .sort(["trip", "seq_i"])
+    )
+
 
 chengdu = UniteChengduDataset()
 trips = chengdu.load(table="trips", return_as="pl")
@@ -43,7 +56,9 @@ The authors' WorldTrace preprocessing drops trajectories with fewer than 32 poin
 MIN_POINTS, MAX_POINTS = 32, 200
 NUM_TRAIN = 2000
 
-points = trips.sort(["trip", "seq_i"])
+# Cap the demo pool before exploding the list columns; the full trips table
+# carries ~140k trips / millions of points.
+points = explode_trips(trips.head(10000))
 invalid = (
     pl.col("lng").is_null()
     | pl.col("lng").is_nan()
