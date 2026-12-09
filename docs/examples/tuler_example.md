@@ -190,6 +190,9 @@ model = TULER(
     num_layers=1,
     dropout=0.5,
     embedding_path="output/tuler_demo/word2vec.model",
+    # The model is produced by this notebook immediately above, so the
+    # pickle-based gensim loader is trusted here.
+    allow_gensim_pickle=True,
     freeze_embedding=True,
     bidirectional=False,
     learning_rate=2.5e-4,

@@ -69,6 +69,11 @@ extensions = [
 
 myst_enable_extensions = ["colon_fence", "dollarmath", "deflist"]
 nb_execution_mode = "cache"
+# A failed notebook must fail the docs build: otherwise Sphinx can emit a
+# warning, finish "successfully", and we would publish error pages.
+nb_execution_allow_errors = False
+nb_execution_raise_on_error = True
+nb_execution_show_tb = True
 myst_dmath_allow_labels = True
 
 # -- autodoc configuration ---------------------------------------------------
