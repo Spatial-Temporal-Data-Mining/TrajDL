@@ -6,9 +6,10 @@ name: Test TrajDL on tag v
 # shared reusable workflow, installs the wheels on every supported Python,
 # runs the default test face against the installed package, signs the
 # artifacts, opens a draft GitHub Release and publishes the rehearsal to
-# TestPyPI.  Documentation builds are intentionally manual (see
-# build_docs_main.yml).  The real PyPI upload is a separate human act: run
-# publish_to_pypi.yml for the tag when the rehearsal is judged good.
+# TestPyPI.  Documentation builds are intentionally local-only (GPU host);
+# they are not part of GitHub Actions.  The real PyPI upload is a separate
+# human act: run publish_to_pypi.yml for the tag when the rehearsal is judged
+# good.
 
 on:
   push:
