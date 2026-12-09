@@ -17,6 +17,33 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
+    # Release-chain consistency gate: the tag pushed must carry the exact
+    # [project] version string from pyproject.toml, compared literally, so the
+    # automated release downstream never publishes a mismatched version to PyPI.
+    - name: Check tag matches package version
+      run: |
+        python3 - <<'EOF'
+        import os
+        import sys
+        import tomllib
+
+        tag = os.environ["GITHUB_REF_NAME"]
+        tag_version = tag.removeprefix("v")
+        with open("pyproject.toml", "rb") as f:
+            pkg_version = tomllib.load(f)["project"]["version"]
+        if tag_version != pkg_version:
+            print(
+                f"release chain requires tag == [project] version: "
+                f"tag '{tag}' implies '{tag_version}' but pyproject.toml says "
+                f"'{pkg_version}'. Versions are compared literally: even a "
+                f"PEP 440-equivalent but differently spelled tag such as "
+                f"'v0.2.0-alpha1' for '0.2.0a1' fails here by design.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        print(f"tag '{tag}' matches package version '{pkg_version}'")
+        EOF
+
     - uses: pypa/cibuildwheel@v2.22
 
     - name: Check wheels

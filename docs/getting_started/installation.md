@@ -18,7 +18,7 @@ pip install trajdl
 
 ```{note}
 
-The latest version on the public PyPI channel is currently `0.1.0`, and `pip install trajdl` installs that version; this repository's current version `0.2.0` has not been published to any public channel — to install `0.2.0`, follow the "Local Build of This Repository's Development Version" section of the README to build and install locally. `0.2.0` dataset downloads go through the HuggingFace / ModelScope dual hubs (hub-only distribution); install the `hf` or `ms` extra as needed (e.g. `pip install 'trajdl[hf]'`).
+The public release state has three faces: `0.1.0` is the public stable release on PyPI, and `pip install trajdl` installs that version; `0.2.0a1` is published on PyPI beside it as a preview pre-release, installable only by exact pin (`pip install trajdl==0.2.0a1` — pip does not resolve pre-releases unless the pin asks for one); and the `0.2.0` GA is still unreleased — this repository's current source is exactly the `0.2.0a1` lineage, so to install anything past the published preview, follow the "Local Build of This Repository's Development Version" section of the README to build and install locally. `0.2.0` dataset downloads go through the HuggingFace / ModelScope dual hubs (hub-only distribution); install the `hf` or `ms` extra as needed (e.g. `pip install 'trajdl[hf]'`).
 
 ```
 

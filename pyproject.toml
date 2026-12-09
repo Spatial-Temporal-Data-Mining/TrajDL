@@ -2,7 +2,7 @@
 name = "trajdl"
 description = "A python toolbox for Trajectory Deep Learning."
 readme = "README.md"
-version = "0.2.0"
+version = "0.2.0a1"
 # PEP 639: SPDX expression plus license-files globs, so the sdist and the
 # wheel's *.dist-info/licenses/ carry the §4(d) attribution files (NOTICE,
 # THIRD-PARTY-LICENSES/*) next to LICENSE. Note: license.file and
