@@ -17,12 +17,26 @@
 Algorithm business layer.
 
 The rules below belong to the TALE paper, not to the hub layer: the P>=5 /
-U>=10 filter order, the author's extra dropped users (reverse-engineered in
-exp4c), and the exp9 fitted city circles for TIST2015. The hub Foursquare
-datasets distribute the raw public dumps unfiltered; applying this pipeline
-to a raw table reproduces the author-published h5 check-ins (exact for
-NYC/TKY, statistical for jkt/ist — the author's city boundary cannot be
-recovered from the published material).
+U>=10 filter order, the author's extra dropped users (reverse-engineered
+against the authors' released h5 files), and the fitted city circles for
+TIST2015. The hub Foursquare datasets distribute the raw public dumps
+unfiltered; applying this pipeline to a raw table reproduces the
+author-published h5 check-ins (exact for NYC/TKY, statistical for jkt/ist —
+the author's city boundary cannot be recovered from the published material).
+
+Reading note on the hardcoded constants: they are reproduction fixtures, not
+configuration.  ``DROPPED_USERS`` is an exact enumeration of the set
+difference between what the paper rules alone leave and the authors' released
+h5 files.  ``TIST2015_GEOMETRY`` holds fitted circles, the only hardcoded
+artifact of that reverse-engineering; the center/radius cannot be recovered
+uniquely from the published material, so the jkt/ist output differs from the
+authors' h5 row by row (~1% of rows for jkt, ~3% for ist).  The test
+protection is asymmetric and stated without embellishment: the NYC/TKY side
+is pinned end-to-end by exact row-level counts (slow-marked), while a small
+perturbation of the six jkt/ist geometry values would not be caught by the
+existing tests — the synthetic fixtures are generated from the constants
+themselves and the slow-marked tolerance (±2.5%) is larger than the
+deviation magnitude.
 """
 
 from math import cos, radians
@@ -46,13 +60,13 @@ MIN_USER_CHECKINS = 10
 _UTC_PARSE_FORMAT = UTC_FORMAT.replace("%a ", "", 1)
 _UTC_DAY_PREFIX_LEN = len("Wed ")
 
-# 作者预处理中额外整删的用户（论文规则之外的第三层清洗，逆向实验 exp4c 精确枚举）
+# 作者预处理中额外整删的用户（论文规则之外的第三层清洗，对作者发布的 h5 精确差集枚举）
 DROPPED_USERS: dict[str, frozenset[int]] = {
     "NYC": frozenset({13, 584, 643, 689, 739, 874}),
     "TKY": frozenset({343, 486, 2028}),
 }
 
-# TIST2015 城市抽取边界（exp9 拟合圆，逆向实验的唯一硬编码产物）。
+# TIST2015 城市抽取边界（对作者发布的 h5 反向拟合的圆，逆向实验的唯一硬编码产物）。
 # 圆心/半径无法从作者材料唯一还原，与作者 h5 存在 ~1%（jkt）/ ~3%（ist）逐行差异。
 TIST2015_GEOMETRY: dict[str, dict[str, float]] = {
     "jkt": {
@@ -160,11 +174,11 @@ def transform_tsmc2014(df: pl.DataFrame, city: str) -> pl.DataFrame:
 
 
 def transform_tist2015(df: pl.DataFrame, city: str) -> pl.DataFrame:
-    """Apply the exp9 fitted circle + TALE paper rules to a raw TIST2015 table.
+    """Apply the fitted city circle + TALE paper rules to a raw TIST2015 table.
 
     The input is the hub's raw POI-enriched global check-in table (see
     ``trajdl.datasets.open_source.foursquare``). Selects check-ins at POIs
-    inside the exp9 fitted circle, then applies the paper filter rules (POI >=
+    inside the fitted circle, then applies the paper filter rules (POI >=
     5 distinct users, then users >= 10 remaining check-ins).
     """
     geometry = TIST2015_GEOMETRY[city]

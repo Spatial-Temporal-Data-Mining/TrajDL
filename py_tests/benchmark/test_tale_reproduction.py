@@ -14,7 +14,7 @@
 
 """TALE business-layer tests: the author-h5 reproduction pipeline.
 
-The TALE paper rules (P>=5 / U>=10, dropped users, exp9 circles) are
+The TALE paper rules (P>=5 / U>=10, dropped users, fitted city circles) are
 algorithm-level logic and are tested here, not at the hub layer.
 
 真实作者 h5 的 parity 校验（依赖 TALE_FOURSQUARE_H5_DIR 环境变量）已迁出
@@ -148,7 +148,7 @@ def _tist_poi_lines() -> list:
         # inside but too few distinct users
         f"poiC\t{lat0 - 0.005}\t{lng0}\tLow Traffic\tID",
         # far outside the circle (country ID is irrelevant, geometry decides)
-        "poiOut\t0.0\t106.92459882559376\tFar Away\tID",
+        f"poiOut\t0.0\t{lng0}\tFar Away\tID",
     ]
 
 
@@ -262,7 +262,7 @@ def test_tist2015_hub_load_counts(tmp_path, monkeypatch):
     """Full pipeline from the hub: download -> raw cache -> fitted circle + filters.
 
     Counts only match the author h5 within the known statistical deviation
-    (the exp9 fitted circle is an estimate of the author's city boundary).
+    (the fitted circle is an estimate of the author's city boundary).
     """
     monkeypatch.setenv("TRAJDL_DATASET_SOURCE", "modelscope")
     for cls, target in (
