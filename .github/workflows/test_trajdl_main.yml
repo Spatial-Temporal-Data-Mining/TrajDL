@@ -1,14 +1,21 @@
 # NOTE: these workflows only run when the repository is mirrored to GitHub.
 name: Test TrajDL on branch main
 
+# Branch face: the lint gate and the default test face on every supported
+# Python, from the locked dependency set (uv.lock).  Test data is hermetic
+# (committed fixtures under py_tests/fixtures/), so no dataset cache is read
+# or needed here.
+
 on:
   push:
     branches:
-      - master
-      - dev
+      - main
   pull_request:
     branches:
-      - master
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   lint:
@@ -18,14 +25,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # ruff 版本与 pyproject [tool.ruff.lint] 门禁配套 pin，升级须全仓复跑
+      # ruff version paired with the pyproject [tool.ruff.lint] gate; upgrades
+      # require a full-repo re-run (see the water-level note in pyproject).
       - name: Ruff lint (pinned)
         run: |
           pipx install ruff==0.16.8
           ruff check .
 
   build:
-
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -35,50 +42,39 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
-    - name: Install build-essential and make
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y build-essential ca-certificates curl libffi-dev libgdbm-dev libncurses5-dev libnss3-dev libreadline-dev libssl-dev make time wget zlib1g-dev
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
 
     - name: Set up Python ${{ matrix.python-version }}
       uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
-        cache: 'pip'
 
-    - name: Install PyTorch and dependencies from pyproject.toml
-      run: |
-        python -m pip install --upgrade pip
-        python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-        python -m pip install .
-        # Dev/docs tooling moved to [dependency-groups] (PEP 735); extras no longer carry it.
-        python -m pip install uv
-        uv pip install --system --group dev --group docs
-
-    - name: Cache datasets
-      id: cache-datasets
-      uses: actions/cache@v4
+    - name: Install locked environment (uv)
+      uses: astral-sh/setup-uv@v3
       with:
-        path: ~/.cache/trajdl
-        key: trajdl-cache-datasets
+        enable-cache: true
+        cache-dependency-glob: "uv.lock"
 
-    - name: Test with pytest
+    - name: Sync and build
       run: |
-        autoflake -j 0 --remove-all-unused-imports --in-place --recursive --ignore-init-module-imports .
-        black .
-        pytest -s
+        uv sync --frozen --extra cpu --group dev
+        uv run maturin develop --release
+
+    - name: Test with pytest (default face; hermetic)
+      run: uv run pytest -s
 
     - name: Build package
       run: |
         if [ "${{ matrix.python-version }}" = "3.12" ]; then
-          python -m build
+          uv build --wheel --sdist
         fi
 
     - name: Upload artifacts
       if: matrix.python-version == '3.12'
       uses: actions/upload-artifact@v4
       with:
-        name: dist-${{ github.ref_name }}-${{ github.sha }}-${{ matrix.python-version }}
+        name: dist-main-${{ github.sha }}
         path: dist/
-        retention-days: 1
+        retention-days: 30
         overwrite: true

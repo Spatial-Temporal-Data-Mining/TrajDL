@@ -7,8 +7,14 @@ on:
     types:
       - completed
 
+permissions:
+  contents: read
+
 jobs:
   build:
+    # Rebuild/deploy docs only when the branch chain actually concluded
+    # success; the 'completed' event type alone also fires on failure.
+    if: github.event.workflow_run.conclusion == 'success'
 
     runs-on: ubuntu-latest
     strategy:
@@ -23,17 +29,16 @@ jobs:
       uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
-        cache: 'pip'
 
-    - name: Download all artifacts
+    - name: Download artifacts from the branch run
       uses: actions/download-artifact@v4
       with:
-        name: dist-${{ github.ref_name }}-${{ github.sha }}-${{ matrix.python-version }}
+        name: dist-main-${{ github.event.workflow_run.head_sha }}
         path: dist
         run-id: ${{ github.event.workflow_run.id }}
-        github-token: ${{ secrets.PAT_FOR_ARTIFACTS }}
+        github-token: ${{ secrets.GITHUB_TOKEN }}
 
-    - name: Install TrajDL
+    - name: Install TrajDL from the built wheel (locked docs group)
       run: |
         python -m pip install --upgrade pip
         python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
@@ -42,24 +47,13 @@ jobs:
         PYTHON_VERSION_NO_DOT="${PYTHON_VERSION/./}"
         WHL=$(ls dist/trajdl-*cp${PYTHON_VERSION_NO_DOT}*.whl | head -1)
         python -m pip install "${WHL}"
-        # Wheels cannot carry PEP 735 dependency groups; install docs tooling via uv from pyproject.toml.
         python -m pip install uv
-        uv pip install --system --group docs
-
-    - name: Cache datasets
-      id: cache-datasets
-      uses: actions/cache@v4
-      with:
-        path: ~/.cache/trajdl
-        key: trajdl-cache-datasets
+        uv sync --frozen --extra cpu --group docs
 
     - name: Build docs
       run: |
+        source .venv/bin/activate
         cd docs && make -j 4 html && cd ..
-
-    - name: Get branch name
-      id: branch-name
-      run: echo "branch=${GITHUB_REF#refs/heads/}" >> $GITHUB_OUTPUT
 
     - name: Checkout documentation repository
       uses: actions/checkout@v4
@@ -67,22 +61,20 @@ jobs:
         repository: Spatial-Temporal-Data-Mining/TrajDL-docs
         token: ${{ secrets.PAT_FOR_DOCS }}
         path: docs-repo
-        fetch-depth: 0  # 获取所有分支信息
+        fetch-depth: 0
 
     - name: Deploy to documentation repository
+      # The branch that carries the rolling documentation build.  Tag builds
+      # deploy to their own v-tag branches (tag rehearsal chain).
       run: |
         cd docs-repo
         git config user.name "GitHub Actions"
         git config user.email "actions@github.com"
-        
-        git checkout -b ${{ steps.branch-name.outputs.branch }} || git checkout ${{ steps.branch-name.outputs.branch }}
-
-        # 复制文档
-        rm -rf *  # 清空当前分支内容
+        BRANCH="${{ github.event.workflow_run.head_branch }}"
+        git checkout -b "$BRANCH" || git checkout "$BRANCH"
+        rm -rf *
         cp -r ../docs/build/html/ .
         cp ../.readthedocs.yaml .
-        
-        # 提交更改
         git add .
         git commit -m "Update documentation from source repository" || echo "No changes to commit"
-        git push origin ${{ steps.branch-name.outputs.branch }}
+        git push origin "$BRANCH"

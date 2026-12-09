@@ -641,7 +641,13 @@ def _patch_autodoc_mock_pep604() -> None:
     try:  # Sphinx >= 9
         from sphinx.ext.autodoc._dynamic import _mock as mock_module
     except ImportError:  # Sphinx < 9
-        from sphinx.ext.autodoc import mock as mock_module  # type: ignore[no-redef]
+        # NOTE: import_module, not from-import: the autodoc package exports
+        # a ``mock()`` function that shadows the submodule of the same name,
+        # so ``from sphinx.ext.autodoc import mock`` yields the function and
+        # ``._MockObject`` below dies with an AttributeError.
+        import importlib
+
+        mock_module = importlib.import_module("sphinx.ext.autodoc.mock")
 
     mock_object = mock_module._MockObject
     if "__or__" in vars(mock_object):

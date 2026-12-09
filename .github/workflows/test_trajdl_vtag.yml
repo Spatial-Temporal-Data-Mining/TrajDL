@@ -1,0 +1,203 @@
+# NOTE: these workflows only run when the repository is mirrored to GitHub.
+name: Test TrajDL on tag v
+
+# Tag rehearsal chain: everything a v* tag triggers EXCEPT the real PyPI
+# upload.  It verifies the tag, builds wheels and the sdist once through the
+# shared reusable workflow, installs the wheels on every supported Python,
+# runs the default test face against the installed package, renders the
+# versioned documentation, signs the artifacts, opens a draft GitHub Release
+# and publishes the rehearsal to TestPyPI.  The real PyPI upload is a
+# separate human act: run publish_to_pypi.yml for the tag when the rehearsal
+# is judged good.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  version_gate:
+    name: Check tag matches package version
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    # Release-chain consistency gate: the tag pushed must carry the exact
+    # [project] version string from pyproject.toml, compared literally, so the
+    # automated release downstream never publishes a mismatched version to PyPI.
+    - name: Check tag matches package version
+      run: |
+        python3 - <<'EOF'
+        import os
+        import sys
+        import tomllib
+
+        tag = os.environ["GITHUB_REF_NAME"]
+        tag_version = tag.removeprefix("v")
+        with open("pyproject.toml", "rb") as f:
+            pkg_version = tomllib.load(f)["project"]["version"]
+        if tag_version != pkg_version:
+            print(
+                f"release chain requires tag == [project] version: "
+                f"tag '{tag}' implies '{tag_version}' but pyproject.toml says "
+                f"'{pkg_version}'. Versions are compared literally: even a "
+                f"PEP 440-equivalent but differently spelled tag such as "
+                f"'v0.2.0-alpha1' for '0.2.0a1' fails here by design.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        print(f"tag '{tag}' matches package version '{pkg_version}'")
+        EOF
+
+  build:
+    name: Build wheels and sdist
+    needs: [version_gate]
+    uses: ./.github/workflows/build_wheels_reusable.yml
+    with:
+      artifact-prefix: ${{ github.ref_name }}
+
+  test_wheels:
+    name: Test installed wheels (py${{ matrix.python-version }})
+    needs: [build]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+        cache: 'pip'
+
+    - name: Download wheels
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ github.ref_name }}-wheels
+        path: dist
+
+    - name: Install TrajDL from the built wheel
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+        PYTHON_VERSION=${{ matrix.python-version }}
+        PYTHON_VERSION_NO_DOT="${PYTHON_VERSION/./}"
+        # Version-agnostic glob: never hardcode the release version in the wheel name.
+        WHL=$(ls dist/trajdl-*cp${PYTHON_VERSION_NO_DOT}*.whl | head -1)
+        python -m pip install "${WHL}"
+
+    - name: Install locked tooling (uv; the project itself stays the installed wheel)
+      uses: astral-sh/setup-uv@v3
+      with:
+        enable-cache: true
+        cache-dependency-glob: "uv.lock"
+
+    - name: Sync locked dependency groups
+      run: uv sync --frozen --no-install-project --extra cpu --group dev
+
+    - name: Test with pytest (default face; hermetic, no dataset cache)
+      run: uv run pytest -s
+
+  docs:
+    name: Build versioned docs
+    needs: [version_gate]
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    # Docs render from the checked-out tag: the package is built from the
+    # same source the tag names, with the locked docs group.  No artifact
+    # coupling to the wheel jobs, so docs latency never gates the release.
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Install locked docs tooling and build
+      run: |
+        python -m pip install --upgrade pip uv
+        uv sync --frozen --extra cpu --group docs
+        uv run maturin develop --release
+        cd docs && make -j 4 html && cd ..
+
+    - name: Checkout documentation repository
+      uses: actions/checkout@v4
+      with:
+        repository: Spatial-Temporal-Data-Mining/TrajDL-docs
+        token: ${{ secrets.PAT_FOR_DOCS }}
+        path: docs-repo
+        fetch-depth: 0
+
+    - name: Deploy to documentation repository
+      run: |
+        cd docs-repo
+        git config user.name "GitHub Actions"
+        git config user.email "actions@github.com"
+        git checkout -b ${{ github.ref_name }} || git checkout ${{ github.ref_name }}
+        rm -rf *
+        cp -r ../docs/build/html/ .
+        cp ../.readthedocs.yaml .
+        git add .
+        git commit -m "Update documentation from source repository" || echo "No changes to commit"
+        git push origin ${{ github.ref_name }}
+
+  publish_testpypi_and_release:
+    name: Sign, draft GitHub Release, publish to TestPyPI
+    needs: [test_wheels]
+    runs-on: ubuntu-latest
+
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/trajdl
+
+    permissions:
+      contents: write  # draft GitHub Release
+      id-token: write  # OIDC trusted publishing (and sigstore signing)
+
+    steps:
+    - name: Download wheels
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ github.ref_name }}-wheels
+        path: dist
+
+    - name: Download sdist
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ github.ref_name }}-sdist
+        path: dist
+
+    - name: Sign the dists with Sigstore
+      uses: sigstore/gh-action-sigstore-python@v3.0.0
+      with:
+        inputs: >-
+          ./dist/*.tar.gz
+          ./dist/*.whl
+
+    - name: Create draft GitHub Release
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: ${{ github.ref_name }}
+        name: TrajDL ${{ github.ref_name }}
+        draft: true
+        fail_on_unmatched_files: true
+        files: |
+          dist/*.whl
+          dist/*.tar.gz
+
+    - name: Publish to TestPyPI (OIDC)
+      uses: pypa/gh-action-pypi-publish@release/v1
+      with:
+        repository-url: https://test.pypi.org/legacy/
+        packages-dir: dist/
+        skip-existing: true

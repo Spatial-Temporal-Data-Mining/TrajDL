@@ -1,0 +1,75 @@
+# NOTE: these workflows only run when the repository is mirrored to GitHub.
+name: Publish to PyPI
+
+# The real publication is an explicit human act, decoupled from the tag:
+# publishing the draft GitHub Release (created by the tag rehearsal chain)
+# triggers this workflow.  It re-downloads the exact artifacts attached to
+# that release -- the same bytes the rehearsal tested on TestPyPI -- checks
+# them against the tag, and uploads to PyPI through OIDC trusted publishing
+# (no API tokens anywhere in this chain).
+
+on:
+  release:
+    types:
+      - published
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish release assets to PyPI
+    runs-on: ubuntu-latest
+
+    environment:
+      name: pypi
+      url: https://pypi.org/p/trajdl
+
+    permissions:
+      id-token: write  # OIDC trusted publishing
+
+    steps:
+    - name: Download release assets
+      run: |
+        mkdir -p dist
+        gh release download "${{ github.ref_name }}" \
+          --repo "${{ github.repository }}" \
+          --pattern '*.whl' --pattern '*.tar.gz' --dir dist
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Check assets carry the release version
+      run: |
+        python - <<'EOF'
+        import os
+        import re
+        import sys
+
+        tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+        # Literal comparison, matching the tag gate in the rehearsal chain:
+        # even a PEP 440-equivalent spelling of the version is rejected here.
+        names = os.listdir("dist")
+        wheels = [n for n in names if n.endswith(".whl")]
+        sdists = [n for n in names if n.endswith(".tar.gz")]
+        assert len(sdists) == 1, f"expected exactly one sdist, found {sdists}"
+        # One wheel per supported CPython (3.10 / 3.11 / 3.12), linux x86_64.
+        assert len(wheels) >= 3, f"expected >= 3 wheels, found {len(wheels)}: {wheels}"
+        pat = re.compile(r"^trajdl-" + re.escape(tag) + r"(-cp\d+)?")
+        bad = [n for n in names if not pat.match(n)]
+        if bad:
+            print(f"assets not carrying the literal release version {tag}: {bad}",
+                  file=sys.stderr)
+            sys.exit(1)
+        print(f"{len(names)} assets all carry the literal version {tag}")
+        EOF
+
+    - name: Publish to PyPI (OIDC)
+      uses: pypa/gh-action-pypi-publish@release/v1
+      with:
+        packages-dir: dist/
+        skip-existing: true

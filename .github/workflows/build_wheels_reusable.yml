@@ -1,0 +1,64 @@
+# NOTE: these workflows only run when the repository is mirrored to GitHub.
+name: Build Wheels (Reusable)
+
+# Single build source for the release flows: the tag rehearsal chain calls
+# this workflow, so wheels and sdist are produced by one and the same recipe
+# and every consumer (wheel test face, TestPyPI rehearsal, real PyPI
+# publication) downloads the very bytes that were tested.
+
+on:
+  workflow_call:
+    inputs:
+      artifact-prefix:
+        description: 'Prefix stamped into artifact names (distinguishes rehearsals)'
+        required: false
+        type: string
+        default: 'release'
+
+permissions:
+  contents: read
+
+jobs:
+  build_wheels:
+    name: Build wheels
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Build wheels with cibuildwheel
+      uses: pypa/cibuildwheel@v2.22
+
+    - name: Check wheels
+      run: ls wheelhouse
+
+    - name: Upload wheels
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-prefix }}-wheels
+        path: wheelhouse/*.whl
+        retention-days: 30
+
+  build_sdist:
+    name: Build sdist
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Build SDist
+      run: |
+        python -m pip install --upgrade pip build
+        python -m build --sdist
+
+    - name: Upload sdist
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-prefix }}-sdist
+        path: dist/*.tar.gz
+        retention-days: 30
