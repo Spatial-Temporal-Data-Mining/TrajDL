@@ -69,6 +69,18 @@ from typing import Any, Dict
 
 import numpy as np
 
+# Face these golds were frozen on -- recorded constants, never re-probed at
+# run time.  The digests here were captured with this torch/python build on a
+# CPU with AVX512F; bitwise gold digests are sensitive to the CPU's
+# transcendental kernel surface, so a digest red on a machine without AVX512F
+# is an investigation trigger, not a rebaseline trigger.
+FREEZE_ENV_STAMP = {
+    "torch": "2.6.0+cu124",
+    "python": "3.12.12",
+    "platform": "x86_64",
+    "avx512f": "yes",
+}
+
 #: Seeds of the frozen parity capture (the npz ``seeds`` member).
 SEEDS = (2029, 2030, 2031, 2032, 2033, 2035, 2069)
 #: Samples per seed in the frozen capture (first 60 rows of the corpus).

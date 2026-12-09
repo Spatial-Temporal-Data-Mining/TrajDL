@@ -42,6 +42,18 @@ the reference implementation, not a bitwise promise across hardware.
 import numpy as np
 import torch
 
+# Face these golds were frozen on -- recorded constants, never re-probed at
+# run time.  The digests here were captured with this torch/python build on a
+# CPU with AVX512F; bitwise gold digests are sensitive to the CPU's
+# transcendental kernel surface, so a digest red on a machine without AVX512F
+# is an investigation trigger, not a rebaseline trigger.
+FREEZE_ENV_STAMP = {
+    "torch": "2.6.0+cu124",
+    "python": "3.12.12",
+    "platform": "x86_64",
+    "avx512f": "yes",
+}
+
 # fmt: off
 
 # --- captured literals (float32 shortest round-trip decimals; int64/bool native) ---
