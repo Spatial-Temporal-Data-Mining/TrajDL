@@ -25,9 +25,7 @@ The algorithm-agnostic skeleton shared by the built-in adapters in
 - :class:`UniTEEncoderAdapter`: the adapter base class, structurally implementing
   :class:`~trajdl.evaluation.EmbeddingSource` (matching signature, isinstance-assertable);
 - :func:`resolve_device` / :func:`to_numpy`: device probing and the numpy boundary at the
-  evaluation exit;
-- :func:`find_best_checkpoint_by_val_loss`: picks the best from a Lightning ckpt directory
-  (benchmark convention).
+  evaluation exit.
 
 Interface closed, data open: ragged carriers (``EmbeddingBatch``) in (padding / vocab
 mapping are the adapter's job), Tensor out (numpy conversion happens uniformly in
@@ -35,13 +33,10 @@ mapping are the adapter's job), Tensor out (numpy conversion happens uniformly i
 """
 
 from abc import ABC, abstractmethod
-from pathlib import Path
 from typing import ClassVar
 
 import numpy as np
 import torch
-
-from trajdl.utils import find_best_checkpoint
 
 from .downstream import EmbeddingBatch, EmbeddingSource
 
@@ -115,8 +110,3 @@ class UniTEEncoderAdapter(EmbeddingSource, ABC):
             for i in range(0, len(batch), batch_size)
         ]
         return torch.cat(outs, dim=0)
-
-
-def find_best_checkpoint_by_val_loss(ckpt_dir: str | Path) -> Path:
-    """Select the .ckpt with the smallest val_loss from a Lightning ckpt directory (benchmark convention)."""
-    return Path(find_best_checkpoint(str(ckpt_dir), is_maximizing=False))

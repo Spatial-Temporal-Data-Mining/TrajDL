@@ -9,6 +9,13 @@ set -euo pipefail
 # WS2 合流：python 阶段脚本单实现位于 common/scripts/，本目录副本已删除
 COMMON_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../common/scripts" && pwd)"
 
+# ckpt 选点走各家 run.sh 同源的 stage_lib 共享挑选器（source 零副作用，
+# 与本家 preprocessing.sh 的 source 形制一致）。ALGO 仅供挑选器的多 version
+# 告警署名（run.sh 里由 init_run 设置，eval.sh 可被单独调用，此处自带）。
+ALGO="transfertraj"
+# shellcheck source=../common/stage_lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../common" && pwd)/stage_lib.sh"
+
 CITY="${CITY:-chengdu}"
 BRANCH="${BRANCH:-grid}"
 ADAPTER="transfertraj"
@@ -19,7 +26,7 @@ DEVICE="${EVAL_DEVICE:-cuda}"
 # 钉住 evaluate.py 内 torch RNG，使 SCMoE randn 路由噪声逐位
 # 可复现——评估由"默认走 OS 熵"改为"默认确定性"；EVAL_SEED 可覆盖，正式 5-seed 批
 # 保持默认 42。数值校验 fail-fast，非法值立即退出，禁止静默回退默认值。本块刻意
-# 置于 ckpt 解析（ls|python -c）与评估循环之前：拼错的 seed 秒级失败，不空耗重活。
+# 置于 ckpt 解析（共享挑选器|python -c）与评估循环之前：拼错的 seed 秒级失败，不空耗重活。
 EVAL_SEED="${EVAL_SEED:-42}"
 if [[ ! "${EVAL_SEED}" =~ ^[0-9]+$ ]]; then
     echo "Error: EVAL_SEED must be a non-negative integer, got '${EVAL_SEED}'" >&2
@@ -34,7 +41,13 @@ SEED_ARGS=(--seed "${EVAL_SEED}")
 if [[ "${ADAPTER}" == "unitraj" ]]; then
     CKPT="${UNITRAJ_CKPT:-random}"
 else
-    CKPT_DIR=$(ls -d "${RUN_DIR}/output/${CITY}/pretrain/${ADAPTER}/lightning_logs"/version_*/checkpoints | sort -V | tail -1)
+    # 共享挑选器（stage_lib，与各家 run.sh 同一件）：mtime 主序取 lightning_logs
+    # 最新一轮 version_N（撞秒以编号序兜底），多轮在场出 LOUD 告警，一轮都没有
+    # 则 rc 1 带解释拒退。原先手写的 ls|sort -V 只有编号序、无告警、报错只剩
+    # ls 的 glob 失败，且属全仓已退役的选点自实现形态。
+    # 入参是产物 parent（其下有 lightning_logs/），回显带尾斜杠的 checkpoints/ 路径。
+    CKPT_DIR="$(pick_latest_ckpt_folder "${RUN_DIR}/output/${CITY}/pretrain/${ADAPTER}")" || exit 1
+    CKPT_DIR="${CKPT_DIR%/}"
     CKPT_NAME=$(python -c "from trajdl.utils import find_best_checkpoint; print(find_best_checkpoint('${CKPT_DIR}', is_maximizing=False))")
     CKPT="${CKPT_DIR}/${CKPT_NAME}"
     echo "eval ckpt: ${CKPT}"
