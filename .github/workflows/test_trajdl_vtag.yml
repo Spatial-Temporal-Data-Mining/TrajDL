@@ -149,9 +149,17 @@ jobs:
           dist/*.whl
           dist/*.tar.gz
 
+    # Sigstore writes *.sigstore.json next to each artifact. The PyPI publish
+    # action scans every file in packages-dir and rejects unknown formats, so
+    # stage only the distributions themselves for the upload.
+    - name: Stage distributions for TestPyPI
+      run: |
+        mkdir -p publish
+        cp dist/*.whl dist/*.tar.gz publish/
+
     - name: Publish to TestPyPI (OIDC)
       uses: pypa/gh-action-pypi-publish@release/v1
       with:
         repository-url: https://test.pypi.org/legacy/
-        packages-dir: dist/
+        packages-dir: publish/
         skip-existing: true
