@@ -45,8 +45,10 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import orjson
 import pandas as pd
 import pytest
+from trajdl import __version__ as TRAJDL_VERSION
 from trajdl.datasets import TrajectoryDataset
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -132,10 +134,14 @@ PARITY_MEMBER_SHA256 = {
 # with us cells it collapsed timestamps to ts/1000 (unit bug, see builder
 # docstring); the C6 polars cast fixes it and the products changed. Hashes
 # below are pinned on ns wire-format cells with correct epoch-second
-# timestamps (old/new proven identical on ns cells; meta.json unchanged).
+# timestamps (old/new proven identical on ns cells). ``meta.json`` embeds the
+# package version, so its hash is derived from the running trajdl version;
+# the core table remains a frozen byte-level golden.
 CONVERT_GOLDEN_SHA256 = {
     "core_table.parquet": "d005913cb90a3c5239f24d7575612436161d6e6c3cc30da31e9ad3e6f018e63b",
-    "meta.json": "935b31523b6773d8fb6db0842711adbd80a817e8d4a1669e6c5618884a38d13c",
+    "meta.json": hashlib.sha256(
+        orjson.dumps({"version": TRAJDL_VERSION, "coord_system": "Wgs84"})
+    ).hexdigest(),
 }
 # 同上样本 --max-rows 2 的 core_table golden（feature/meta 与全量一致）。
 CONVERT_MAX_ROWS2_CORE_SHA256 = (

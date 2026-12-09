@@ -95,7 +95,8 @@ def test_min_gap_zero_keeps_same_second_points():
     check-ins survive. The ``<=`` boundary introduced by 5b53944 made the
     default drop same-second points, silently rewriting TALE author-protocol
     sessions (published acc@1 0.066164 -> 0.057967). Explicit positive
-    values keep the DeepMove ``<=`` semantics (see test_min_gap_drops)."""
+    values keep the DeepMove ``<=`` semantics (see test_min_gap_drops).
+    """
     base = datetime(2020, 1, 1)
     rows = [
         ("A", "loc0", base),
