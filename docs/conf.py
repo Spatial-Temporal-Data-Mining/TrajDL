@@ -206,7 +206,7 @@ templates_path = ["_templates"]
 # generated files (in particular the executed notebooks written under
 # ``build/jupyter_execute``) must never be collected again as sources on
 # incremental builds.
-exclude_patterns = ["build"]
+exclude_patterns = ["build", ".venv"]
 
 # -- Options for HTML output -------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#options-for-html-output
