@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
+This GA finalizes the `0.2.0a1` preview: everything in the 0.2.0a1 section below ships in `0.2.0` unchanged; the entries here are the alpha-to-GA delta collected by the alpha's install-journey trials (wheel installs in containers on CPython 3.10-3.12, pip and uv faces, CPU and GPU legs).
+
+### Changed
+- README install paths now install torch before `trajdl` in all four blocks (uv/pip × CPU/GPU): `trajdl`'s `lightning[extra]` dependency pulls the latest PyPI torch (~555 MB CUDA build) as a discarded intermediate when torch is not present yet, which the torch-first order avoids entirely (found during the 0.2.0a1 install-journey trial's pip-face matrix run)
+- Quick start now clamps PyTorch intra-op threads before training (`torch.set_num_threads(get_num_cpus())`) with a short note: PyTorch sizes its thread pool from host-visible cores, which overshoots cgroup CPU quotas in containers and slows CPU training by about 20x in a measured 4-vCPU container (found by the 0.2.0a1 install-journey trial; a product-level automatic clamp is planned for 0.3.0)
+- README installation paths no longer install the PyG stack (`torch_geometric`, `pyg_lib`, `torch_spline_conv`) by default: those packages are needed only by TrajCL's node2vec pre-training step, so they now live in an explicitly optional section pointing at the TrajCL benchmark README, and the default CPU/GPU install is just `trajdl` + hardware-matched `torch` (reported by an external 0.2.0a1 alpha tester)
+
+### Fixed
+- T2Vec example inference snippet now moves dataloader sample tensors to the model's device before the forward pass — after `trainer.fit` the model may sit on the GPU while batches still carry CPU tensors, so the snippet failed when run on a GPU machine (same class as the quick-start fix; the CPU docs build never exercised it)
+- The quick start inference snippet is now device-aware: after `trainer.fit` the model sits on the device Lightning selected, so the encoded input tensor is moved with `.to(device)` before building the sample — previously the snippet only worked on CPU-only machines and failed on GPU with a cross-device tensor error (found by the 0.2.0a1 GPU install-journey trial)
+- The slow-tier ModelScope download test (`py_tests/datasets/open_source/test_hub.py::test_modelscope_download_gowalla_real`) now skips instead of failing when the optional `[ms]` extra is not installed, matching the `mamba_ssm` guard pattern used by the rest of the suite (reported by an external 0.2.0a1 alpha tester)
+
 ## [0.2.0a1] - 2026-12-09
 
 ### Highlights
@@ -295,3 +309,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [0.1.0]: https://github.com/Spatial-Temporal-Data-Mining/TrajDL/releases/tag/v0.1.0
 [0.2.0a1]: https://github.com/Spatial-Temporal-Data-Mining/TrajDL/compare/v0.1.0...v0.2.0a1
+[0.2.0]: https://github.com/Spatial-Temporal-Data-Mining/TrajDL/releases/tag/v0.2.0

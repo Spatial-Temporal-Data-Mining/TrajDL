@@ -181,6 +181,9 @@ def test_modelscope_download_gowalla_real(tmp_path, monkeypatch):
     Downloads the Gowalla original file through the modelscope SDK, places it
     at a temp target via symlink, and validates size + SHA-256.
     """
+    # modelscope ships only through the optional [ms] extra; without it this
+    # test must skip (not fail), matching the mamba_ssm guard pattern.
+    pytest.importorskip("modelscope")
     monkeypatch.setenv("TRAJDL_DATASET_SOURCE", "modelscope")
     from trajdl.datasets.open_source.conf import GowallaDataset
 

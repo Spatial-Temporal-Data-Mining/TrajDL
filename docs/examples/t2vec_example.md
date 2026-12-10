@@ -404,6 +404,15 @@ val_sample_2 = next(iter(val_dataloader))
 
 model.eval()
 
+# After trainer.fit the model may sit on the GPU while dataloader samples still
+# hold CPU tensors; move every tensor field of a sample to the model's device
+# before the forward pass (a no-op on a CPU-only machine).
+device = next(model.parameters()).device
+for s in (val_sample_1, val_sample_2):
+    s.src = s.src.to(device)
+    if s.target is not None:
+        s.target = s.target.to(device)
+
 with torch.inference_mode():
     vec_1 = model(val_sample_1)
     vec_2 = model(val_sample_2)

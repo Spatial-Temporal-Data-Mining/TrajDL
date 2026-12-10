@@ -1,6 +1,6 @@
 [package]
 name = "trajdl_rust"
-version = "0.2.0-a1"
+version = "0.2.0"
 edition = "2024"
 description = "A python toolbox for Trajectory Deep Learning."
 license = "Apache-2.0"

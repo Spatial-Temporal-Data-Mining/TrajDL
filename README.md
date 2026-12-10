@@ -48,39 +48,32 @@ This project is licensed under **Apache License 2.0**; see [LICENSE](LICENSE). R
 
 # Building a Local Environment
 
-Installation takes one of two routes: install a **PyPI public release** (for general users), or build and install **this repository's current version** locally. The release state has three faces: `0.1.0` is the public stable release on PyPI; `0.2.0a1` is published on PyPI beside it as a preview pre-release, installable only by exact pin (`pip install trajdl==0.2.0a1` — pip does not resolve pre-releases unless the pin asks for one); and the `0.2.0` GA is still unreleased — this repository's current source is exactly the `0.2.0a1` lineage, so a local build is the route to anything past the published preview.
+Installation takes one of two routes: install a **PyPI public release** (for general users), or build and install **this repository's development version** locally. The release state: `0.2.0` is the public stable release on PyPI — plain `pip install trajdl` / `uv add trajdl` resolves to it; the previous stable `0.1.0` and the `0.2.0` line's preview pre-release `0.2.0a1` remain on PyPI for exact-pin installs (`pip install trajdl==0.1.0`, `pip install trajdl==0.2.0a1` — pip does not resolve pre-releases unless the pin asks for one).
 
 Two boundaries of the published packages are worth knowing up front: the published wheels are built for linux x86_64 on CPython 3.10–3.12 only (other platforms go through the sdist or a local build), and the `trajdl[mamba]` extra pulls `mamba-ssm` / `causal-conv1d` from PyPI sdists — neither ships prebuilt wheels for any platform, so installing that extra needs a local CUDA toolchain (`nvcc`) with a compatible torch already present. A scope note for people running the repository's own test suite: the bitwise gold-sample tests pin AVX512F-class CPU behavior and may fail on other hardware — that is the tests' declared scope, not a packaging defect; they live in the `slow` tier (`pytest -m slow`) and never run on the default test face. `torch` must be installed from the official PyTorch index for your hardware (`.../whl/cpu` for CPU, `.../whl/cu124` for CUDA 12.4); `pyg_lib` and `torch_spline_conv` are installed from the official PyG wheel page, and the suffix must match the installed torch variant (`+cpu` for the CPU build, `+cu124` for the GPU build). `torch_geometric` and the three PyG wheel packages are **only needed by TrajCL's node2vec pre-training script** (`scripts/benchmark/trajcl/scripts/train_node2vec.py`, driven by `scripts/benchmark/trajcl/pretrain.sh`, plus its embedding consumer `scripts/benchmark/common/scripts/trajcl_samples.py`); the TrajDL core library does not depend on them.
 
 ## Installing the PyPI Public Release
 
-Choose one of the two paths according to your hardware; the full CPU and GPU paths are below and **must not be mixed**: the PyG wheel page suffix must match the installed torch variant (CPU corresponds to `torch-2.6.0+cpu.html`, CUDA 12.4 to `torch-2.6.0+cu124.html`).
+Choose one of the two paths according to your hardware; the full CPU and GPU paths are below and **must not be mixed**: the PyTorch index variant (`.../whl/cpu` vs `.../whl/cu124`) must match your hardware, and if you also add the optional PyG stack at the end of this section, its wheel-page suffix must match the installed torch variant (CPU corresponds to `torch-2.6.0+cpu.html`, CUDA 12.4 to `torch-2.6.0+cu124.html`).
+
+Within each path, **install torch before `trajdl`** and keep that order. `trajdl` depends on `lightning[extra]`, which requires `torch>=2.1,<4.0`; if torch is not installed yet, the resolver satisfies that requirement from PyPI — pulling the latest torch (a ~555 MB CUDA build on linux x86_64) as an intermediate that the next command immediately discards. Installing torch first satisfies the requirement directly and skips the wasted download.
 
 **CPU path (uv)**
 
 ```bash
 uv venv --python 3.12 .venv
 uv init                       # skip if a pyproject.toml already exists
-uv add trajdl                 # PyPI public release 0.1.0
 uv add torch==2.6.0 --index https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
-uv add torch_geometric --index-strategy unsafe-best-match
-uv add pyg_lib==0.5.0+pt26cpu torch_spline_conv==1.2.2+pt26cpu -f https://data.pyg.org/whl/torch-2.6.0+cpu.html --index-strategy unsafe-best-match
-uv lock -f https://data.pyg.org/whl/torch-2.6.0+cpu.html --index-strategy unsafe-best-match
+uv add trajdl                 # PyPI public release (0.2.0 stable)
 ```
 
-All three parameters above (the same applies to both uv paths) are indispensable — none may be dropped; each was verified hands-on on uv 0.11:
-
-- `--index-strategy unsafe-best-match`: the official PyTorch index also mirrors some ancient versions of common dependencies (e.g. `requests==2.28.1`), and uv's default first-index strategy would pin same-named packages to the PyTorch index, leaving `trajdl`'s dependency (`requests>=2.31`) unsatisfiable and failing resolution outright; this strategy lets candidate versions from all indexes take part in resolution. `uv add` does **not** persist this strategy into pyproject.toml, so every subsequent command must carry it.
-- Pin `pyg_lib`/`torch_spline_conv` to the `+pt26cpu` local versions: only source distributions exist for them on PyPI, and building from source fails because the torch build dependency is not declared, so if the resolver selects the source distribution, the build will fail; pinning the local versions guarantees that only prebuilt wheels are taken from the wheel page.
-- The final `uv lock -f ...` line: the `-f` (find-links) wheel page is **not** recorded into pyproject.toml by `uv add`, so when re-running `uv lock` on its own to verify resolution you must pass the same wheel page again; otherwise `pyg_lib` is reported as "package not found".
+`--index-strategy unsafe-best-match` must not be dropped from the torch line and must be carried by every subsequent command that resolves (verified hands-on on uv 0.11): the official PyTorch index also mirrors some ancient versions of common dependencies (e.g. `requests==2.28.1`), and uv's default first-index strategy would pin same-named packages to the PyTorch index, leaving `trajdl`'s dependencies (e.g. `requests>=2.31`) unsatisfiable and failing resolution outright; this strategy lets candidate versions from all indexes take part in resolution. `uv add` does **not** persist this strategy into pyproject.toml, so every subsequent command that resolves must carry it.
 
 **CPU path (pip equivalent commands)**
 
 ```bash
-pip install trajdl
 pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-pip install torch_geometric
-pip install pyg_lib torch_spline_conv -f https://data.pyg.org/whl/torch-2.6.0+cpu.html
+pip install trajdl
 ```
 
 **GPU path (CUDA 12.4, uv)**
@@ -88,27 +81,46 @@ pip install pyg_lib torch_spline_conv -f https://data.pyg.org/whl/torch-2.6.0+cp
 ```bash
 uv venv --python 3.12 .venv
 uv init                       # skip if a pyproject.toml already exists
-uv add trajdl                 # PyPI public release 0.1.0
 uv add torch==2.6.0 --index https://download.pytorch.org/whl/cu124 --index-strategy unsafe-best-match
-uv add torch_geometric --index-strategy unsafe-best-match
-uv add pyg_lib==0.5.0+pt26cu124 torch_spline_conv==1.2.2+pt26cu124 -f https://data.pyg.org/whl/torch-2.6.0+cu124.html --index-strategy unsafe-best-match
-uv lock -f https://data.pyg.org/whl/torch-2.6.0+cu124.html --index-strategy unsafe-best-match
+uv add trajdl                 # PyPI public release (0.2.0 stable)
 ```
 
-The necessity of the three parameters is the same as explained for the CPU path (the `+pt26cu124` suffix is bound to the CUDA 12.4 variant).
+The `--index-strategy unsafe-best-match` requirement is the same as explained for the CPU path.
 
 **GPU path (CUDA 12.4, pip equivalent commands)**
 
 ```bash
-pip install trajdl
 pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cu124
-pip install torch_geometric
-pip install pyg_lib torch_spline_conv -f https://data.pyg.org/whl/torch-2.6.0+cu124.html
+pip install trajdl
 ```
+
+**Optional: PyG stack (TrajCL reproduction only)**
+
+Everything above is the complete install for the quick start and 13 of the 14 algorithms. Only TrajCL's node2vec pre-training step (`scripts/benchmark/trajcl/scripts/train_node2vec.py`, with its embedding consumer `scripts/benchmark/common/scripts/trajcl_samples.py`) additionally needs `torch_geometric`, `pyg_lib` and `torch_spline_conv`; the core library never imports them. Add them to the same environment only if you are reproducing TrajCL:
+
+```bash
+# uv, in a CPU venv (for a cu124 venv: swap +pt26cpu → +pt26cu124 and +cpu.html → +cu124.html)
+uv add torch_geometric --index-strategy unsafe-best-match
+uv add pyg_lib==0.5.0+pt26cpu torch_spline_conv==1.2.2+pt26cpu -f https://data.pyg.org/whl/torch-2.6.0+cpu.html --index-strategy unsafe-best-match
+uv lock -f https://data.pyg.org/whl/torch-2.6.0+cpu.html --index-strategy unsafe-best-match
+```
+
+```bash
+# pip equivalent (for a cu124 torch: use .../torch-2.6.0+cu124.html)
+pip install torch_geometric
+pip install pyg_lib torch_spline_conv -f https://data.pyg.org/whl/torch-2.6.0+cpu.html
+```
+
+Two uv details specific to this optional stack, both verified hands-on on uv 0.11:
+
+- Pin `pyg_lib`/`torch_spline_conv` to the `+pt26cpu` local versions: only source distributions exist for them on PyPI, and building from source fails because the torch build dependency is not declared, so if the resolver selects the source distribution, the build will fail; pinning the local versions guarantees that only prebuilt wheels are taken from the wheel page.
+- The final `uv lock -f ...` line: the `-f` (find-links) wheel page is **not** recorded into pyproject.toml by `uv add`, so when re-running `uv lock` on its own to verify resolution you must pass the same wheel page again; otherwise `pyg_lib` is reported as "package not found".
+
+The full TrajCL reproduction flow, including the complete PyG wheel list, is documented in [`scripts/benchmark/trajcl/README.md`](scripts/benchmark/trajcl/README.md).
 
 ## Local Build of This Repository's Development Version
 
-This repository's current version (`0.2.0a1`, the lineage the unreleased `0.2.0` GA will ship from) sits past PyPI's stable release `0.1.0` and its exact-pin preview `0.2.0a1`; build the wheel locally and install it (the build includes a Rust extension and therefore requires the Rust toolchain):
+This repository's development version sits on top of the published `0.2.0` stable release and continues toward `0.3.0`; build the wheel locally and install it when you need the repository source rather than a published wheel — contributions, or a platform without a published wheel (the build includes a Rust extension and therefore requires the Rust toolchain):
 
 ```bash
 uv venv --python 3.12 .venv   # create the virtual environment first (any of 3.10-3.12 works), otherwise uv pip install fails with "No virtual environment found"
@@ -121,7 +133,7 @@ uv pip install dist/*.whl     # install via the wildcard to avoid hard-coding th
 The following mirrors only accelerate downloads within mainland China networks and are optional. The mirrors are not part of this project's supply chain: dependency resolution and versions follow the declarations in `pyproject.toml` and `uv.lock` (locked against the PyPI and PyTorch official indexes) — the official indexes are always the sole upstream basis, and the mirrors only change the download channel, never the version basis. When installing through the mirror indexes, the PyG wheel page suffix must likewise match the chosen torch variant. Rewrite the corresponding commands above as (the example uses CUDA 12.4, so the PyG page is `+cu124.html`):
 
 ```bash
-uv add --default-index https://mirrors.aliyun.com/pypi/simple trajdl==0.1.0
+uv add --default-index https://mirrors.aliyun.com/pypi/simple trajdl
 uv add "torch==2.6.0+cu124" -f https://mirrors.aliyun.com/pytorch-wheels/cu124
 uv add torch_geometric -f https://mirrors.aliyun.com/pytorch-wheels/cu124
 uv add pyg_lib==0.5.0+pt26cu124 torch_spline_conv==1.2.2+pt26cu124 -f https://mirrors.aliyun.com/pytorch-wheels/cu124 -f https://data.pyg.org/whl/torch-2.6.0+cu124.html

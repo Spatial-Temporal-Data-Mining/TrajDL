@@ -121,8 +121,16 @@ model = TULER(
 
 Finally we train with `Lightning`; for the demo, the maximum number of training epochs is set to 3.
 
+One setting deserves attention before CPU training inside a quota-limited environment (a Docker/Kubernetes container, a shared cluster job): PyTorch picks its intra-op thread count from the visible CPU count, which inside containers usually means the host's cores rather than the quota. Running compute-parallel operators with far more threads than the quota causes heavy contention and large slowdowns (measured: about 20x slower on a 4-vCPU quota with the default 96 threads). The line below clamps the thread count to the container-aware CPU count; on a machine without quotas it is a no-op.
+
 ```{code-cell} ipython3
 import lightning as L
+import torch
+from trajdl.utils import get_num_cpus
+
+# Clamp PyTorch intra-op threads to the CPUs this process may actually use
+# (host-visible core count overshoots cgroup CPU quotas in containers)
+torch.set_num_threads(get_num_cpus())
 
 # Train the model with a maximum of 3 epochs—stop at 3; for the demo we disable lightning's own logger and checkpointing
 # The progress bar is disabled because its rich rendering breaks inside the docs-build notebook capture
@@ -143,8 +151,14 @@ from trajdl.common.samples import TULERSample
 # Take the first sequence of the validation set to demonstrate inference
 test_seq = val_locseqs[0]
 
+# After trainer.fit the model lives on the device Lightning selected (CPU or GPU);
+# inference tensors must be moved to that same device, or the forward pass fails
+# with "Expected all tensors to be on the same device". On a CPU-only machine the
+# line below is a no-op.
+device = next(model.parameters()).device
+
 # Encode the sequence with the tokenizer, returned as a torch.LongTensor
-src = tokenizer.encode_locseq(test_seq, return_as="pt").unsqueeze(dim=0)
+src = tokenizer.encode_locseq(test_seq, return_as="pt").unsqueeze(dim=0).to(device)
 print(f"src: {src}")
 
 # Get the length of the sequence
